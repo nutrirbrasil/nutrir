@@ -28,6 +28,7 @@ class _FakeResponse:
 @pytest.fixture(autouse=True)
 def _fake_settings(monkeypatch):
     monkeypatch.setattr(gemini, "get_settings", lambda: _FakeSettings())
+    monkeypatch.setattr(gemini.time, "sleep", lambda *_: None)
 
 
 def test_retries_once_after_timeout_then_succeeds(monkeypatch):
@@ -93,7 +94,7 @@ def test_retries_once_after_429_then_succeeds(monkeypatch):
     assert calls["n"] == 2
 
 
-def test_raises_after_two_consecutive_503(monkeypatch):
+def test_raises_after_three_consecutive_503(monkeypatch):
     calls = {"n": 0}
 
     def fake_post(*args, **kwargs):
@@ -103,7 +104,7 @@ def test_raises_after_two_consecutive_503(monkeypatch):
     monkeypatch.setattr(httpx, "post", fake_post)
     with pytest.raises(AIError, match="Gemini 503"):
         gemini._generate_from_contents([{"parts": [{"text": "oi"}]}], schema=None)
-    assert calls["n"] == 2
+    assert calls["n"] == 3
 
 
 def test_does_not_retry_on_non_retryable_status(monkeypatch):
@@ -118,3 +119,19 @@ def test_does_not_retry_on_non_retryable_status(monkeypatch):
     with pytest.raises(AIError, match="Gemini 400"):
         gemini._generate_from_contents([{"parts": [{"text": "oi"}]}], schema=None)
     assert calls["n"] == 1
+
+
+@pytest.mark.parametrize("status", [500, 502, 504])
+def test_retries_on_other_transient_5xx_then_succeeds(monkeypatch, status):
+    # Achado ao vivo: o Gemini intercalou 503 e 500 ("Internal error") em
+    # chamadas seguidas, e 502/504 sao o mesmo tipo de falha passageira.
+    calls = {"n": 0}
+
+    def fake_post(*args, **kwargs):
+        calls["n"] += 1
+        return _FakeResponse(status) if calls["n"] < 3 else _FakeResponse(200)
+
+    monkeypatch.setattr(httpx, "post", fake_post)
+    text = gemini._generate_from_contents([{"parts": [{"text": "oi"}]}], schema=None)
+    assert text == "ok"
+    assert calls["n"] == 3

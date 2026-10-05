@@ -192,6 +192,28 @@ def _resolve_added(
     return out
 
 
+_GAP_NOTE_PROTEIN_G = 10.0
+
+
+def _day_gap_note(result: dict) -> str | None:
+    """Frase honesta com o que o dia ainda deve/passa da meta depois do ajuste,
+    ou None se fechou dentro da tolerância (mesmos limiares do day_topup)."""
+    cal = result.get("remaining_calories") or 0
+    prot = result.get("remaining_protein_g") or 0
+    tolerance = diet_engine.calorie_tolerance(result["targets"]["calories"])
+    parts = []
+    if abs(cal) > tolerance:
+        parts.append(f"{abs(round(cal))} kcal {'abaixo' if cal > 0 else 'acima'} da meta")
+    if prot >= _GAP_NOTE_PROTEIN_G:
+        parts.append(f"{round(prot)}g de proteína abaixo da meta")
+    if not parts:
+        return None
+    return (
+        f"Só um aviso: com essa mudança o dia fechou {' e '.join(parts)}. "
+        f"Não consegui compensar tudo com o que ainda resta do dia."
+    )
+
+
 @router.get("")
 def get_conversation(user: CurrentUser = CurrentUserDep):
     """Conversa de hoje + quanto ainda resta de mensagens no plano.
@@ -590,6 +612,16 @@ def _run_turn(
             f"\n\nUma coisa: não incluí {'esses itens' if plural else 'esse item'} ({names}) no ajuste "
             f"porque {'batem' if plural else 'bate'} com uma alergia/restrição sua cadastrada."
         )
+
+    # A `reply` da IA sai ANTES do motor rodar, então costuma prometer "mantive
+    # suas metas" mesmo quando, depois do rebalanceamento e do ajuste extra, o
+    # dia ainda fechou fora (ex: almoço inteiro pulado, sem refeição suficiente
+    # pra compensar). Quando sobra lacuna de verdade, diz o número real em vez
+    # de deixar a promessa da IA como a última palavra.
+    if result is not None and not ambiguous_addition:
+        gap_note = _day_gap_note(result)
+        if gap_note:
+            reply += f"\n\n{gap_note}"
 
     # O snapshot do dia é guardado junto da resposta pra conversa reabrir
     # mostrando exatamente o que a pessoa viu quando o ajuste foi feito.

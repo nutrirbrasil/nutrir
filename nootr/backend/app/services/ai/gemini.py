@@ -7,6 +7,7 @@ de macros ou TACO aqui.
 """
 import base64
 import json
+import time
 
 import httpx
 
@@ -14,6 +15,8 @@ from backend.app.config import get_settings
 from backend.app.services.ai import AIError
 
 _ENDPOINT = "https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+_RETRY_STATUSES = frozenset({429, 500, 502, 503, 504})
+_MAX_ATTEMPTS = 3
 
 # Dialeto de schema do Gemini (tipos em MAIÚSCULAS).
 _SCHEMA = {
@@ -108,18 +111,28 @@ def _generate_from_contents(
     # avisar ninguém): a pessoa via a proteína do dia ficar abaixo da meta
     # achando que era um limite do app, quando era só o Gemini pedindo pra
     # tentar de novo.
+    # Testando ao vivo, o flash-lite devolveu 503 e 500 em chamadas seguidas
+    # ("high demand" / "Internal error"): uma única tentativa imediata caía
+    # quase sempre na mesma indisponibilidade, então status passageiros têm até
+    # _MAX_ATTEMPTS tentativas com espera curta crescente. Timeout continua com
+    # uma só repetição (cada tentativa já custa o timeout inteiro).
     resp = None
     last_timeout: httpx.TimeoutException | None = None
-    for attempt in range(2):
+    timeouts = 0
+    for attempt in range(_MAX_ATTEMPTS):
         try:
             resp = httpx.post(url, params={"key": settings.gemini_api_key}, json=body, timeout=timeout)
         except httpx.TimeoutException as exc:
             last_timeout = exc
             resp = None
+            timeouts += 1
+            if timeouts >= 2:
+                break
             continue
         except httpx.HTTPError as exc:
             raise AIError(f"Falha de rede ao chamar o Gemini: {exc}") from exc
-        if attempt == 0 and resp.status_code in (429, 503):
+        if resp.status_code in _RETRY_STATUSES and attempt < _MAX_ATTEMPTS - 1:
+            time.sleep(attempt + 1)
             continue
         break
     if resp is None:
@@ -746,6 +759,16 @@ pequena, essa refeição específica precisa da proteína.
 """
 
 
+_PROTEIN_PRIORITY_MIN_G = 10.0
+_PROTEIN_PRIORITY_BLOCK = """
+PRIORIDADE: a lacuna de PROTEÍNA ({grams}g) precisa ser fechada, ela vale mais que a de gordura ou \
+carboidrato. Pelo menos UM alimento adicionado precisa ser realmente proteico (ex: ovo, frango, atum, \
+carne, queijo, iogurte, whey), numa porção que entregue aproximadamente {grams}g de proteína ou mais. NÃO \
+resolva só com abacate, azeite, oleaginosas ou carboidrato: eles quase não têm proteína e deixam a meta \
+de proteína sem fechar.
+"""
+
+
 def suggest_day_topup(
     pending_meals: list[dict], gap_calories: float, gap_protein: float, gap_fat: float,
     near_ceiling_foods: list[str], protein_poor_meals: list[str], preferences: dict,
@@ -762,12 +785,19 @@ def suggest_day_topup(
     protein_poor_block = (
         _PROTEIN_POOR_BLOCK.format(meals=", ".join(protein_poor_meals)) if protein_poor_meals else ""
     )
+    # Testando ao vivo (pizza no lugar do jantar, faltando 14g de proteína com
+    # ovo e whey já no teto), a IA devolveu só abacate: o prompt cita abacate
+    # como exemplo de gordura e não dizia qual lacuna manda, então o dia
+    # fechava com a proteína ainda 14g abaixo da meta.
+    protein_priority_block = (
+        _PROTEIN_PRIORITY_BLOCK.format(grams=round(gap_protein)) if gap_protein >= _PROTEIN_PRIORITY_MIN_G else ""
+    )
     prompt = _DAY_TOPUP_PROMPT.format(
         direction="abaixo" if gap_calories >= 0 else "acima",
         gap_calories=abs(round(gap_calories)),
         gap_protein=abs(round(gap_protein)),
         gap_fat=abs(round(gap_fat)),
-        near_ceiling_block=near_ceiling_block + protein_poor_block,
+        near_ceiling_block=near_ceiling_block + protein_poor_block + protein_priority_block,
         meals_desc=meals_desc,
         allergies=", ".join(preferences.get("allergies") or []) or "nenhuma informada",
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma informada",

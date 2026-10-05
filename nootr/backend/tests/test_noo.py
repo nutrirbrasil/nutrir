@@ -212,6 +212,46 @@ def test_topup_kicks_in_when_normal_rebalance_cant_close_the_gap(client, monkeyp
     assert any("batata doce" in f["name"].lower() for f in jantar["foods"])
 
 
+def _force_day_gap(monkeypatch, calories: float, protein: float):
+    from backend.app.services import day_topup, diet_engine
+
+    real = diet_engine.apply_changes
+
+    def wrapped(*args, **kwargs):
+        result = real(*args, **kwargs)
+        result["remaining_calories"] = calories
+        result["remaining_protein_g"] = protein
+        return result
+
+    monkeypatch.setattr(diet_engine, "apply_changes", wrapped)
+    monkeypatch.setattr(day_topup, "try_day_topup", lambda *a, **k: None)
+
+
+def _skip_cafe_pao(monkeypatch):
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o pão, o resto do dia já mantém suas metas.",
+        "changes": [{"meal": "Café da manhã", "skipped": ["Pão de forma integral"], "added": []}],
+        "already_eaten": [],
+    })
+
+
+def test_reply_admits_the_gap_when_day_still_closes_off_target(client, monkeypatch):
+    # Achado ao vivo: a IA responde ANTES do motor e prometia "mantive as
+    # metas" mesmo com o dia fechando ~5% de kcal e ~9% de proteína abaixo.
+    _force_day_gap(monkeypatch, calories=120.0, protein=20.0)
+    _skip_cafe_pao(monkeypatch)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "120 kcal abaixo da meta" in reply
+    assert "20g de proteína abaixo da meta" in reply
+
+
+def test_reply_does_not_add_gap_note_when_day_closes_on_target(client, monkeypatch):
+    _force_day_gap(monkeypatch, calories=3.0, protein=2.0)
+    _skip_cafe_pao(monkeypatch)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "Só um aviso" not in reply
+
+
 def test_conversation_without_changes_does_not_touch_the_day(client, monkeypatch):
     # Pergunta que não muda nada não pode gravar plano nem log.
     monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
@@ -794,3 +834,54 @@ def test_run_turn_persists_new_already_eaten_meals_learned_from_the_message(clie
     resp = client.post("/nootr/noo", json={"text": "já almocei"})
     assert resp.status_code == 200
     assert day_plan["noo_already_eaten"] == ["m2"]
+
+
+def _fallback_result(day_plan, protein_gap: float, calorie_gap: float = 0.0) -> dict:
+    from backend.app.services import diet_engine
+
+    meals = day_plan["meals"]
+    cur = diet_engine.day_macros(meals)
+    return {
+        "can_top_up": True, "adjusted_meals": meals, "adjustable_meal_ids": ["m1", "m2", "m3"],
+        "targets": {
+            "calories": cur["calories"] + calorie_gap, "protein_g": cur["protein_g"] + protein_gap,
+            "fat_g": cur["fat_g"], "carbs_g": cur["carbs_g"],
+        },
+        "remaining_calories": calorie_gap, "remaining_protein_g": protein_gap, "remaining_fat_g": 0,
+    }
+
+
+_USER = CurrentUser(id="u1", email="t@t.com", token="tok")
+
+
+def test_protein_fallback_adds_a_protein_food_when_the_gap_stays_open(client, day_plan):
+    # Achado ao vivo: pizza no lugar do jantar deixou 14g de proteina faltando
+    # e a IA do ajuste extra so sugeriu abacate. O passo deterministico fecha.
+    from backend.app.services import day_topup
+
+    result = _fallback_result(day_plan, protein_gap=20.0, calorie_gap=150.0)
+    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
+    assert result["remaining_protein_g"] < 10
+    added = result["topup_applied"][0]["additions"][0].lower()
+    assert any(k in added for k in ("frango", "ovo", "iogurte", "atum", "queijo"))
+
+
+def test_protein_fallback_does_nothing_for_a_small_gap(client, day_plan):
+    from backend.app.services import day_topup
+
+    result = _fallback_result(day_plan, protein_gap=6.0)
+    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
+    assert "topup_applied" not in result
+    assert result["remaining_protein_g"] == 6.0
+
+
+def test_protein_fallback_respects_allergies(client, day_plan, monkeypatch):
+    from backend.app.services import day_topup
+
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {
+        "allergies": ["frango"], "dislikes": [], "likes": [], "pantry": [], "notes": "",
+    })
+    result = _fallback_result(day_plan, protein_gap=20.0, calorie_gap=150.0)
+    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
+    added = [a.lower() for t in result.get("topup_applied", []) for a in t["additions"]]
+    assert added and not any("frango" in a for a in added)

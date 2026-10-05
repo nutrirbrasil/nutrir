@@ -176,6 +176,10 @@ def test_day_topup_blocked_by_allergy(client, fake_day_plan, monkeypatch):
 
     monkeypatch.setattr(diet_engine, "calorie_tolerance", lambda calories: 0.0)
     monkeypatch.setattr(day_topup, "_TOPUP_PROTEIN_THRESHOLD", 0.0)
+    # Este teste é sobre a barreira de alergia na sugestão da IA; o passo
+    # determinístico de proteína (limiar zero aqui) adicionaria frango e
+    # apareceria em topup_applied de forma legítima.
+    monkeypatch.setattr(day_topup, "_try_protein_fallback", lambda *a, **k: None)
     monkeypatch.setattr(repository, "get_preferences", lambda user: {
         "pantry": [], "allergies": ["amendoim"], "dislikes": [], "likes": [], "notes": "",
     })
@@ -1212,6 +1216,7 @@ def test_generate_diet_filters_allergy(client, monkeypatch):
             }],
         },
     )
+    monkeypatch.setattr(ai, "suggest_substitutes", lambda name, prefs: [])
     saved = {}
     monkeypatch.setattr(repository, "insert_pending_diet", lambda user, payload: saved.update(payload) or {"id": "d-new", **payload})
     monkeypatch.setattr(repository, "upsert_profile", lambda user, patch: {**_pro_profile_with_calories(), **patch})
