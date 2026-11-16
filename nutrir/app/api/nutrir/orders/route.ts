@@ -136,7 +136,7 @@ export async function POST(request: Request) {
 
   const fulfillment_type: FulfillmentType = body.fulfillment_type === "delivery" ? "delivery" : "pickup";
 
-  // Antecedência mínima exigida pela sacola (combos grandes pedem 48h em vez de 24h),
+  // Antecedência mínima exigida pela sacola (combos grandes pedem 3 dias em vez de 2),
   // sempre recalculada aqui a partir dos itens, nunca confiada do cliente.
   const requiredLeadDays = getRequiredLeadDays(body.items ?? []);
 

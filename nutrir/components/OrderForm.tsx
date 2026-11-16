@@ -305,8 +305,8 @@ export function OrderForm() {
             <p className="mt-2 text-xs leading-relaxed text-nutrir-ink/60">
               Os dias e horários de entrega dependem do bairro.{" "}
               {requiredLeadDays > 0
-                ? "Combos grandes precisam de no mínimo 48 horas de antecedência."
-                : "Pedidos precisam de no mínimo 24 horas de antecedência. Consulte disponibilidade de entrega hoje pelo WhatsApp."}
+                ? "Combos grandes precisam de no mínimo 3 dias de antecedência."
+                : "Pedidos precisam de no mínimo 2 dias de antecedência. Precisa antes? Consulte pelo WhatsApp."}
             </p>
           </div>
 
@@ -334,8 +334,8 @@ export function OrderForm() {
               Retirada de Segunda a Sexta.
               <br />
               {requiredLeadDays > 0
-                ? "Combos grandes precisam de no mínimo 48 horas de antecedência."
-                : "Pedidos devem ser feitos com no mínimo 24 horas de antecedência. Consulte disponibilidade de retirada hoje pelo WhatsApp."}
+                ? "Combos grandes precisam de no mínimo 3 dias de antecedência."
+                : "Pedidos devem ser feitos com no mínimo 2 dias de antecedência. Precisa antes? Consulte pelo WhatsApp."}
             </p>
           </div>
 

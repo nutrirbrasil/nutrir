@@ -31,23 +31,19 @@ export default function ComoFuncionaPage() {
 
       <InfoSection title="Antecedência dos pedidos">
         <p>
-          Todos os pedidos devem ser feitos com no mínimo{" "}
-          <strong>24 horas de antecedência</strong>.
+          Todos os pedidos devem ser feitos com no mínimo <strong>2 dias de antecedência</strong>,
+          em qualquer horário.
         </p>
         <p>
-          Você pode pedir a qualquer dia e qualquer momento, mas se deseja pedir para o dia
-          seguinte:
-          <br />
-          Pedidos para a manhã do dia seguinte devem ser feito até <strong>12:00</strong>.
-          <br />
-          Pedidos para a tarde do dia seguinte devem ser feitos até <strong>19:30</strong>.
+          Você pode pedir a qualquer dia e a qualquer momento. Por exemplo, um pedido feito na
+          segunda-feira fica disponível para entrega ou retirada a partir de quarta-feira.
         </p>
       </InfoSection>
 
       <InfoSection title="Entrega">
         <p>
           Os dias e horários de entrega variam conforme a cidade do endereço, com no mínimo{" "}
-          <strong>24 horas de antecedência</strong>:
+          <strong>2 dias de antecedência</strong>:
         </p>
         <ul className="list-disc space-y-1 pl-5">
           <li>

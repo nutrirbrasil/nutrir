@@ -20,7 +20,7 @@ interface Props {
   allowToday?: boolean;
   /** Mostra um "Hoje" desabilitado (cinza) indicando que dá pra consultar entrega hoje pelo WhatsApp (só quando o bairro é elegível pra entrega no mesmo dia). */
   todayUnavailable?: boolean;
-  /** Dias extras de antecedência exigidos (combos grandes = 1, ou seja 48h em vez de 24h). */
+  /** Dias extras de antecedência exigidos (combos grandes = 1, ou seja 3 dias em vez de 2). */
   extraDays?: number;
 }
 

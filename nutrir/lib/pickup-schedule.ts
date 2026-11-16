@@ -1,10 +1,6 @@
 /** Segunda=1 … Sexta=5 — retirada de marmitas e combos, mesma regra pra todos. */
 const WEEKDAYS = new Set([1, 2, 3, 4, 5]);
 
-/** Pedidos até este horário podem retirar amanhã à tarde; depois disso, só depois de amanhã. */
-const ORDER_CUTOFF_HOUR = 19;
-const ORDER_CUTOFF_MINUTE = 30;
-
 export type PickupSlotId = "morning" | "afternoon";
 
 export interface PickupSlot {
@@ -59,31 +55,17 @@ export function getSlotEndDateTime(day: Date, slotId: PickupSlotId): Date {
   return new Date(day.getFullYear(), day.getMonth(), day.getDate(), slot.endHour, slot.endMinute);
 }
 
+/** Antecedência mínima padrão, em dias de calendário: pedido feito numa segunda só vale a partir de quarta. */
+export const MIN_LEAD_DAYS = 2;
+
 /**
- * Antes das 19h30 → amanhã à tarde; após 19h30 → depois de amanhã (qualquer turno). Isso garante ~24h de
- * antecedência mínima pra qualquer pedido. extraDays soma dias além desse mínimo, usado pra combos grandes
- * que exigem 48h em vez de 24h.
+ * Primeiro dia disponível = hoje + 2 dias, em qualquer horário do pedido, e o dia inteiro fica liberado (manhã
+ * e tarde). extraDays soma dias além desse mínimo, usado pra combos grandes.
  */
 export function getEarliestSlotStart(now: Date, extraDays = 0): Date {
-  const cutoff = new Date(
-    now.getFullYear(),
-    now.getMonth(),
-    now.getDate(),
-    ORDER_CUTOFF_HOUR,
-    ORDER_CUTOFF_MINUTE,
-    0,
-    0
-  );
-
-  if (now.getTime() >= cutoff.getTime()) {
-    const day = startOfDay(now);
-    day.setDate(day.getDate() + 2 + extraDays);
-    return getSlotDateTime(day, "morning");
-  }
-
   const day = startOfDay(now);
-  day.setDate(day.getDate() + 1 + extraDays);
-  return getSlotDateTime(day, "afternoon");
+  day.setDate(day.getDate() + MIN_LEAD_DAYS + extraDays);
+  return getSlotDateTime(day, "morning");
 }
 
 export function isWeekday(day: Date): boolean {

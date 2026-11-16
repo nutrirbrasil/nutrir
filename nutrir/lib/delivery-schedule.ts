@@ -1,13 +1,16 @@
-import { isBeforeTodayCutoff, isSameCalendarDay, startOfDay, toISODate, parseISODate } from "./pickup-schedule";
+import {
+  MIN_LEAD_DAYS,
+  isBeforeTodayCutoff,
+  isSameCalendarDay,
+  startOfDay,
+  toISODate,
+  parseISODate,
+} from "./pickup-schedule";
 import {
   getDeliveryBairroOption,
   getDeliveryScheduleGroup,
   type DeliveryScheduleGroup,
 } from "./delivery-fees";
-
-/** Antecedência mínima pra qualquer entrega (marmita ou combo), igual à retirada. */
-const LEAD_MS = 24 * 60 * 60 * 1000;
-const ONE_DAY_MS = 24 * 60 * 60 * 1000;
 
 export interface DeliveryWindow {
   label: string;
@@ -78,14 +81,10 @@ export function isDeliveryDayEligible(
     return isBeforeTodayCutoff(now) && windowEnd.getTime() > now.getTime();
   }
 
-  const windowStart = new Date(
-    day.getFullYear(),
-    day.getMonth(),
-    day.getDate(),
-    window.startHour,
-    window.startMinute
-  );
-  return windowStart.getTime() >= now.getTime() + LEAD_MS + extraDays * ONE_DAY_MS;
+  // Antecedência em dias de calendário, igual à retirada: o dia inteiro conta, não importa a hora do pedido.
+  const earliest = startOfDay(now);
+  earliest.setDate(earliest.getDate() + MIN_LEAD_DAYS + extraDays);
+  return startOfDay(day).getTime() >= earliest.getTime();
 }
 
 export function getNextAvailableDeliveryDates(

@@ -4,7 +4,8 @@ import { Fragment, useMemo, useState } from "react";
 import Link from "next/link";
 import { useRequireAdmin } from "@/lib/use-require-admin";
 import { useRecipesData } from "@/lib/use-recipes-data";
-import { MENU_SECTIONS, type MarmitaSize } from "@/lib/menu-data";
+import { KIT_PRODUCTS, MENU_SECTIONS, type MarmitaSize } from "@/lib/menu-data";
+import { getKitContentLines } from "@/lib/kit-contents-data";
 import {
   flattenIngredients,
   rawGramsForFood,
@@ -17,6 +18,49 @@ interface DishOption {
   size: MarmitaSize;
   label: string;
 }
+
+interface ComboOption {
+  key: string;
+  label: string;
+  kitId: (typeof KIT_PRODUCTS)[number]["id"];
+  meals: number;
+  size: MarmitaSize;
+}
+
+/** Ordem da lista: frango (Casa, Sugo, Escondidinho, Strogonoff), depois carne na mesma ordem, depois vegetarianos. */
+const DISH_ORDER = [
+  "frg-arroz",
+  "frg-massa",
+  "frg-batata",
+  "frg-estrogonofe",
+  "car-arroz",
+  "car-massa",
+  "car-batata",
+  "car-estrogonofe",
+  "veg-grao",
+  "veg-ervilha",
+  "veg-cogumelo",
+];
+
+function dishRank(itemId: string): number {
+  const index = DISH_ORDER.indexOf(itemId);
+  return index === -1 ? DISH_ORDER.length : index;
+}
+
+/** Nome da marmita nos combos (kit-contents-data) -> item_id da ficha técnica. */
+const KIT_LABEL_TO_ITEM_ID: Record<string, string> = {
+  "Frango da Casa": "frg-arroz",
+  "Frango ao Sugo": "frg-massa",
+  "Escondidinho de Frango": "frg-batata",
+  "Strogonoff de Frango": "frg-estrogonofe",
+  "Carne da Casa": "car-arroz",
+  "Ragu à Bolonhesa": "car-massa",
+  "Escondidinho de Carne": "car-batata",
+  "Strogonoff de Carne": "car-estrogonofe",
+  "Escondidinho de Cogu": "veg-cogumelo",
+};
+
+const COMBO_KEY_PREFIX = "combo|";
 
 interface ProductionLine {
   key: string;
@@ -126,31 +170,77 @@ export default function CalculadoraProducaoPage() {
         size: r.size,
         label: `${itemDisplayName(r.item_id)} (${r.size})`,
       }))
-      .sort((a, b) => a.label.localeCompare(b.label, "pt-BR"));
+      .sort((a, b) => dishRank(a.itemId) - dishRank(b.itemId) || a.size.localeCompare(b.size));
   }, [recipes]);
 
+  const comboOptions = useMemo<ComboOption[]>(() => {
+    const options: ComboOption[] = [];
+    for (const product of KIT_PRODUCTS) {
+      for (const size of ["P", "G"] as MarmitaSize[]) {
+        for (const tier of product.tiers) {
+          options.push({
+            key: `${COMBO_KEY_PREFIX}${product.id}|${tier.meals}|${size}`,
+            label: `${product.name}, ${tier.meals} marmitas (${size})`,
+            kitId: product.id,
+            meals: tier.meals,
+            size,
+          });
+        }
+      }
+    }
+    return options;
+  }, []);
+
+  const [missingNotice, setMissingNotice] = useState("");
+
   function addLine() {
-    const option = dishOptions.find((o) => `${o.itemId}-${o.size}` === selectedKey);
-    if (!option || quantity < 1) return;
+    if (quantity < 1) return;
+
+    // Cada prato vira (ou soma em) uma linha da lista; um combo expande em vários pratos de uma vez.
+    const additions: { option: DishOption; quantity: number }[] = [];
+    const missing: string[] = [];
+
+    if (selectedKey.startsWith(COMBO_KEY_PREFIX)) {
+      const combo = comboOptions.find((c) => c.key === selectedKey);
+      if (!combo) return;
+      for (const content of getKitContentLines(combo.kitId, combo.meals)) {
+        const itemId = KIT_LABEL_TO_ITEM_ID[content.label];
+        const option = dishOptions.find((o) => o.itemId === itemId && o.size === combo.size);
+        if (option) additions.push({ option, quantity: content.count * quantity });
+        else missing.push(content.label);
+      }
+    } else {
+      const option = dishOptions.find((o) => `${o.itemId}-${o.size}` === selectedKey);
+      if (!option) return;
+      additions.push({ option, quantity });
+    }
 
     setLines((prev) => {
-      const existing = prev.find((l) => l.itemId === option.itemId && l.size === option.size);
-      if (existing) {
-        return prev.map((l) =>
-          l.key === existing.key ? { ...l, quantity: l.quantity + quantity } : l
-        );
+      let next = prev;
+      for (const { option, quantity: qty } of additions) {
+        const existing = next.find((l) => l.itemId === option.itemId && l.size === option.size);
+        if (existing) {
+          next = next.map((l) => (l.key === existing.key ? { ...l, quantity: l.quantity + qty } : l));
+        } else {
+          next = [
+            ...next,
+            {
+              key: `${option.itemId}-${option.size}`,
+              itemId: option.itemId,
+              size: option.size,
+              label: option.label,
+              quantity: qty,
+            },
+          ];
+        }
       }
-      return [
-        ...prev,
-        {
-          key: `${option.itemId}-${option.size}`,
-          itemId: option.itemId,
-          size: option.size,
-          label: option.label,
-          quantity,
-        },
-      ];
+      return [...next].sort(
+        (a, b) => dishRank(a.itemId) - dishRank(b.itemId) || a.size.localeCompare(b.size)
+      );
     });
+    setMissingNotice(
+      missing.length > 0 ? `Sem ficha técnica cadastrada, fora da soma: ${missing.join(", ")}.` : ""
+    );
     setQuantity(1);
   }
 
@@ -325,7 +415,7 @@ export default function CalculadoraProducaoPage() {
       </Link>
       <h1 className="font-display text-2xl font-bold text-nutrir-ink">Calculadora de produção</h1>
       <p className="mt-1 text-sm text-nutrir-ink/60">
-        Adicione as marmitas do dia e veja o total de cada ingrediente pra preparar, cru e pronto.
+        Adicione as marmitas ou combos do dia e veja o total de cada ingrediente pra preparar, cru e pronto.
       </p>
 
       {loading && <p className="mt-6 text-sm text-nutrir-ink/60">Carregando fichas técnicas…</p>}
@@ -334,7 +424,7 @@ export default function CalculadoraProducaoPage() {
         <>
           <div className="card mt-6 flex flex-col gap-3 sm:flex-row sm:items-end">
             <div className="min-w-0 flex-1">
-              <label className="mb-1 block text-sm font-medium text-nutrir-ink">Marmita</label>
+              <label className="mb-1 block text-sm font-medium text-nutrir-ink">Marmita ou combo</label>
               <select
                 className="input-field"
                 value={selectedKey}
@@ -343,11 +433,20 @@ export default function CalculadoraProducaoPage() {
                 <option value="" disabled>
                   Selecione
                 </option>
-                {dishOptions.map((o) => (
-                  <option key={`${o.itemId}-${o.size}`} value={`${o.itemId}-${o.size}`}>
-                    {o.label}
-                  </option>
-                ))}
+                <optgroup label="Marmitas">
+                  {dishOptions.map((o) => (
+                    <option key={`${o.itemId}-${o.size}`} value={`${o.itemId}-${o.size}`}>
+                      {o.label}
+                    </option>
+                  ))}
+                </optgroup>
+                <optgroup label="Combos">
+                  {comboOptions.map((c) => (
+                    <option key={c.key} value={c.key}>
+                      {c.label}
+                    </option>
+                  ))}
+                </optgroup>
               </select>
             </div>
             <div className="w-24">
@@ -364,6 +463,8 @@ export default function CalculadoraProducaoPage() {
               Adicionar
             </button>
           </div>
+
+          {missingNotice && <p className="mt-3 text-sm text-nutrir-burgundy">{missingNotice}</p>}
 
           {lines.length > 0 && (
             <div className="card mt-4 space-y-2">
