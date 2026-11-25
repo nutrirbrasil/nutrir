@@ -51,14 +51,14 @@ function NootricionistaContent({ token }: { token: string }) {
   return (
     <article className="mx-auto max-w-2xl">
       <div className="rise-in">
-        <div className="divider-bordo mb-4" />
+        <div className="divider-orange mb-4" />
         <div className="flex items-start gap-4">
           <span className="icon-badge-lg mt-1">
             <Icon name="handshake" size={22} />
           </span>
           <div>
-            <p className="label-caps text-nootr-bordoSoft">Nutricionista + Nootr</p>
-            <h1 className="mt-1 font-display text-2xl text-nootr-cream sm:text-4xl">A dupla que funciona</h1>
+            <p className="label-caps text-nootr-orangeSoft">Nutricionista + Nootr</p>
+            <h1 className="mt-1 font-display text-2xl text-nootr-white sm:text-4xl">A dupla que funciona</h1>
           </div>
         </div>
         <p className="mt-4 text-sm leading-relaxed text-nootr-muted">
@@ -69,8 +69,8 @@ function NootricionistaContent({ token }: { token: string }) {
 
       {/* Seção 1: O que é Nootr */}
       <div className="card card-sheen mt-8 transition-all duration-300">
-        <p className="label-caps text-nootr-bordoSoft">Seu companheiro</p>
-        <h2 className="mt-2 font-display text-2xl text-nootr-cream">O Nootr te ajuda nos momentos críticos</h2>
+        <p className="label-caps text-nootr-orangeSoft">Seu companheiro</p>
+        <h2 className="mt-2 font-display text-2xl text-nootr-white">O Nootr te ajuda nos momentos críticos</h2>
         <p className="mt-3 text-sm text-nootr-muted">
           Você montou uma dieta. Mas entre um dia e outro, a vida acontece. Você come fora do plano, surge
           um imprevisto, tudo muda. O Nootr tá ali pra isso, não pra substituir profissional, mas pra te
@@ -78,21 +78,21 @@ function NootricionistaContent({ token }: { token: string }) {
         </p>
         <ul className="mt-4 space-y-3 text-sm text-nootr-muted">
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">→</span>
+            <span className="shrink-0 text-nootr-orangeSoft">→</span>
             <span>
               <strong>Você comeu diferente.</strong> O Nootr ajusta o resto do seu dia pra você não perder
               o progresso, sem sobrecarregar seu nutricionista.
             </span>
           </li>
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">→</span>
+            <span className="shrink-0 text-nootr-orangeSoft">→</span>
             <span>
               <strong>Precisa de alternativas rápido.</strong> Nootr busca substituições que fazem sentido
               pro seu plano, respeitando o trabalho do profissional.
             </span>
           </li>
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">→</span>
+            <span className="shrink-0 text-nootr-orangeSoft">→</span>
             <span>
               <strong>Você fica autossuficiente.</strong> Com a dieta do profissional + inteligência do
               Nootr, você consegue navegar sozinho entre consultas, sem perder a direção.
@@ -103,15 +103,15 @@ function NootricionistaContent({ token }: { token: string }) {
 
       {/* Seção 2: Por que Nutricionista é Essencial */}
       <div className="card card-sheen mt-6 transition-all duration-300">
-        <p className="label-caps text-nootr-bordoSoft">O alicerce</p>
-        <h2 className="mt-2 font-display text-2xl text-nootr-cream">Por que você precisa de um nutricionista</h2>
+        <p className="label-caps text-nootr-orangeSoft">O alicerce</p>
+        <h2 className="mt-2 font-display text-2xl text-nootr-white">Por que você precisa de um nutricionista</h2>
         <p className="mt-3 text-sm text-nootr-muted">
           O Nootr é ótimo pros desvios do dia a dia. Mas a fundação de tudo é uma dieta feita por um
           profissional que entende você. É aqui que tudo muda de verdade.
         </p>
         <ul className="mt-4 space-y-3 text-sm text-nootr-muted">
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">✓</span>
+            <span className="shrink-0 text-nootr-orangeSoft">✓</span>
             <span>
               <strong>Uma dieta personalizada é a fundação.</strong> Não é receita do YouTube nem do seu
               colega de academia, é você: seu metabolismo, sua história, seus objetivos. Só um
@@ -119,14 +119,14 @@ function NootricionistaContent({ token }: { token: string }) {
             </span>
           </li>
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">✓</span>
+            <span className="shrink-0 text-nootr-orangeSoft">✓</span>
             <span>
               <strong>Acompanhamento de verdade.</strong> Ajustes conforme você evolui, estratégia que
               muda quando precisa, alguém monitorando pra evitar platôs e frustração.
             </span>
           </li>
           <li className="flex gap-3">
-            <span className="shrink-0 text-nootr-bordoSoft">✓</span>
+            <span className="shrink-0 text-nootr-orangeSoft">✓</span>
             <span>
               <strong>Você aprende de verdade.</strong> Entende por que come cada coisa, como seu corpo
               funciona, e consegue fazer escolhas inteligentes pro resto da vida.
@@ -136,9 +136,9 @@ function NootricionistaContent({ token }: { token: string }) {
       </div>
 
       {/* Seção 3: Oferta de Desconto */}
-      <div className="card mt-6 bg-nootr-wine/20">
-        <p className="label-caps text-nootr-bordoSoft">Bônus do Nootr Pro</p>
-        <h2 className="mt-2 font-display text-2xl italic text-nootr-cream">Seu desconto com a nutricionista</h2>
+      <div className="card mt-6 bg-nootr-ember/20">
+        <p className="label-caps text-nootr-orangeSoft">Bônus do Nootr Pro</p>
+        <h2 className="mt-2 font-display text-2xl italic text-nootr-white">Seu desconto com a nutricionista</h2>
         <p className="mt-3 text-sm text-nootr-muted">
           Você já está investindo em si mesmo com o Nootr Pro, e sabe que o Nootr não substitui um
           nutricionista. Por isso preparamos um desconto exclusivo pra você dar o próximo passo: o
@@ -149,10 +149,10 @@ function NootricionistaContent({ token }: { token: string }) {
           {/* Desconto do Pro Mensal */}
           <div className="rounded-lg bg-nootr-line/10 p-4">
             <div className="flex items-baseline gap-2">
-              <span className="font-display text-3xl text-nootr-cream">{PCT_MONTHLY}%</span>
+              <span className="font-display text-3xl text-nootr-white">{PCT_MONTHLY}%</span>
               <span className="text-xs text-nootr-muted">de desconto</span>
             </div>
-            <p className="mt-2 text-xs font-semibold text-nootr-cream">Plano Pro Mensal</p>
+            <p className="mt-2 text-xs font-semibold text-nootr-white">Plano Pro Mensal</p>
             <p className="mt-2 text-xs text-nootr-muted">
               Você está testando a jornada mês a mês. Para incentivar você a continuar motivado, a
               primeira consulta ou plano sai <strong>{PCT_MONTHLY}% mais barato</strong> pra você experimentar o
@@ -161,12 +161,12 @@ function NootricionistaContent({ token }: { token: string }) {
           </div>
 
           {/* Desconto do Pro Anual */}
-          <div className="rounded-lg bg-nootr-bordoSoft/10 p-4">
+          <div className="rounded-lg bg-nootr-orangeSoft/10 p-4">
             <div className="flex items-baseline gap-2">
-              <span className="font-display text-3xl text-nootr-cream">{PCT_ANNUAL}%</span>
+              <span className="font-display text-3xl text-nootr-white">{PCT_ANNUAL}%</span>
               <span className="text-xs text-nootr-muted">de desconto</span>
             </div>
-            <p className="mt-2 text-xs font-semibold text-nootr-bordoSoft">Plano Pro Anual</p>
+            <p className="mt-2 text-xs font-semibold text-nootr-orangeSoft">Plano Pro Anual</p>
             <p className="mt-2 text-xs text-nootr-muted">
               Você já se comprometeu com um ano de transformação. Por isso, em forma de agradecimento e
               de incentivo, você receberá o <strong>desconto máximo</strong>.
@@ -203,7 +203,7 @@ function NootricionistaContent({ token }: { token: string }) {
 
           {showMonthlyCTA && (
             <>
-              <p className="text-sm text-nootr-cream">
+              <p className="text-sm text-nootr-white">
                 Você está no plano Pro mensal.
               </p>
               <p className="mt-2 text-sm text-nootr-muted">
@@ -223,7 +223,7 @@ function NootricionistaContent({ token }: { token: string }) {
 
           {showAnnualCTA && (
             <>
-              <p className="text-sm text-nootr-cream">
+              <p className="text-sm text-nootr-white">
                 Você está no plano Pro anual.
               </p>
               <a

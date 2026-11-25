@@ -19,6 +19,7 @@ _cors_origins = [
     "http://127.0.0.1:3000",
     "http://localhost:3001",
     "http://127.0.0.1:3001",
+    "http://app.localhost:3001",  # app (o site de vendas é o localhost:3001, ver lib/site.ts)
 ] + get_settings().extra_cors_origins_list
 
 app.add_middleware(

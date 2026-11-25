@@ -18,7 +18,7 @@ export function HamburgerMenu({ onSignOut }: { onSignOut: () => void }) {
   }, []);
 
   const itemClass =
-    "block w-full px-4 py-2.5 text-left text-sm text-nootr-cream transition-colors hover:bg-nootr-line/40";
+    "block w-full px-4 py-2.5 text-left text-sm text-nootr-white transition-colors hover:bg-nootr-line/40";
 
   return (
     <div ref={ref} className="relative">
@@ -27,7 +27,7 @@ export function HamburgerMenu({ onSignOut }: { onSignOut: () => void }) {
         onClick={() => setOpen((v) => !v)}
         aria-label="Menu"
         aria-expanded={open}
-        className="flex h-9 w-9 items-center justify-center rounded-md text-nootr-muted transition-colors hover:text-nootr-cream"
+        className="flex h-9 w-9 items-center justify-center rounded-md text-nootr-muted transition-colors hover:text-nootr-white"
       >
         <svg width="18" height="18" viewBox="0 0 18 18" fill="none" xmlns="http://www.w3.org/2000/svg">
           <path d="M2 4.5H16M2 9H16M2 13.5H16" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" />

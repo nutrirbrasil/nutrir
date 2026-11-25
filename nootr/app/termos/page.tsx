@@ -8,8 +8,8 @@ export const metadata: Metadata = {
 export default function TermosPage() {
   return (
     <article className="mx-auto max-w-2xl">
-      <div className="divider-bordo mb-4" />
-      <h1 className="font-display text-4xl text-nootr-cream">Termos de uso</h1>
+      <div className="divider-orange mb-4" />
+      <h1 className="font-display text-4xl text-nootr-white">Termos de uso</h1>
       <p className="mt-2 text-xs uppercase tracking-caps text-nootr-faint">
         Última atualização: julho de 2026
       </p>
@@ -79,11 +79,11 @@ export default function TermosPage() {
         <h2>9. Contato</h2>
         <p>
           Dúvidas sobre estes termos:{" "}
-          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-bordoSoft hover:underline">
+          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-orangeSoft hover:underline">
             contatonutrirbrasil@gmail.com
           </a>
           . Veja também a nossa{" "}
-          <Link href="/privacidade" className="text-nootr-bordoSoft hover:underline">
+          <Link href="/privacidade" className="text-nootr-orangeSoft hover:underline">
             Política de privacidade
           </Link>
           .

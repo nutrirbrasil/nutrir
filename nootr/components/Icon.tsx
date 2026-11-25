@@ -22,7 +22,9 @@ export type IconName =
   | "handshake"
   | "lock"
   | "mic"
-  | "trash";
+  | "trash"
+  | "home"
+  | "history";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   user: (
@@ -102,6 +104,20 @@ const PATHS: Record<IconName, React.ReactNode> = {
     <>
       <rect x="9" y="3" width="6" height="11" rx="3" />
       <path d="M5 11a7 7 0 0 0 14 0M12 18v3" />
+    </>
+  ),
+  home: (
+    <>
+      <path d="M4 11l8-7 8 7" />
+      <path d="M6 10v9a1 1 0 0 0 1 1h10a1 1 0 0 0 1-1v-9" />
+      <path d="M10 20v-5h4v5" />
+    </>
+  ),
+  history: (
+    <>
+      <path d="M4 12a8 8 0 1 0 2.4-5.7" />
+      <path d="M4 4v4h4" />
+      <path d="M12 8v4l3 2" />
     </>
   ),
   trash: (

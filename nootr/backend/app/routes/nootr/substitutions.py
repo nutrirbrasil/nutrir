@@ -163,6 +163,7 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
             status_code=502, detail="Não consegui buscar sugestões agora, tente de novo em instantes.",
         ) from exc
     allergies = prefs.get("allergies") or []
+    disliked_ids = food_matcher.disliked_taco_ids(prefs)
     matched_pairs = [
         (
             name,
@@ -189,7 +190,11 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
     # cadastrou como favorito nunca voltava como sugestão de troca.
     matches = [
         m for name, m in matched_pairs
-        if m["taco_id"] in preferred_ids or not food_matcher.matches_allergen(f"{m['name']} {name}", allergies)
+        if m["taco_id"] in preferred_ids
+        or (
+            not food_matcher.matches_allergen(f"{m['name']} {name}", allergies)
+            and m["taco_id"] not in disliked_ids
+        )
     ]
     return {"suggestions": matches}
 

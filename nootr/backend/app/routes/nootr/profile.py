@@ -22,6 +22,10 @@ _DEFAULT_PROFILE = {
     "height_cm": None,
     "activity_level": None,
     "formula": "manual",
+    # Objetivo escolhido na calculadora (weight_loss, hypertrophy ou
+    # recomposition). Só guarda a escolha pra tela reabrir no mesmo lugar: quem
+    # calcula as calorias é `formula` (recomposição usa a mesma de perda de peso).
+    "objective": None,
     "target_calories": None,
     "macro_mode": "percent",
     "protein_pct": 30,
@@ -32,6 +36,15 @@ _DEFAULT_PROFILE = {
     "protein_g_per_kg": None,
     "fat_g_per_kg": None,
     "ai_diet_generated_at": None,
+}
+
+
+# Fórmula de cada objetivo: perda de peso e recomposição corporal usam a mesma
+# (Mifflin-St Jeor), hipertrofia usa Harris-Benedict.
+_OBJECTIVE_FORMULA = {
+    "weight_loss": "mifflin_st_jeor",
+    "recomposition": "mifflin_st_jeor",
+    "hypertrophy": "harris_benedict",
 }
 
 
@@ -51,6 +64,7 @@ class ProfileUpdate(BaseModel):
     height_cm: float | None = Field(default=None, gt=0, lt=260)
     activity_level: str | None = Field(default=None, pattern="^(sedentario|leve|moderado|intenso|atleta)$")
     formula: str | None = Field(default=None, pattern="^(manual|harris_benedict|mifflin_st_jeor)$")
+    objective: str | None = Field(default=None, pattern="^(weight_loss|hypertrophy|recomposition)$")
     target_calories: float | None = Field(default=None, ge=0, le=10000)
     protein_pct: float | None = Field(default=None, ge=0, le=100)
     carbs_pct: float | None = Field(default=None, ge=0, le=100)
@@ -125,6 +139,10 @@ def update_profile(body: ProfileUpdate, user: CurrentUser = CurrentUserDep):
     # g/kg é recurso do Pro: no Basic a visão é sempre por percentual.
     if merged.get("plan") != "pro":
         merged["macro_mode"] = "percent"
+    # Com fórmula calculada, o objetivo manda na fórmula (não deixa os dois
+    # divergirem). Em "manual" o objetivo fica guardado mas não calcula nada.
+    if merged.get("formula") != "manual" and merged.get("objective") in _OBJECTIVE_FORMULA:
+        merged["formula"] = _OBJECTIVE_FORMULA[merged["objective"]]
     merged = _with_computed_calories(merged)
     saved = repository.upsert_profile(user, merged)
     prefs = repository.get_preferences(user) or {}

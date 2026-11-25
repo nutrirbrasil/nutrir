@@ -62,7 +62,7 @@ function PlanoContent({ token }: { token: string }) {
         subtitle="Troque de plano quando quiser, sem multa, sem burocracia."
       />
 
-      {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
+      {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
       <div className="mt-8 grid grid-cols-2 items-stretch gap-2.5 sm:gap-4">
         <PlanCard
@@ -99,7 +99,7 @@ function PlanoContent({ token }: { token: string }) {
           bonus={PRO_BONUS}
           cta={
             isCurrentPro ? (
-              <p className="py-2.5 text-center text-xs text-nootr-bordoSoft">
+              <p className="py-2.5 text-center text-xs text-nootr-orangeSoft">
                 Seu plano atual
               </p>
             ) : (

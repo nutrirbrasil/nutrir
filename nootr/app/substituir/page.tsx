@@ -43,7 +43,7 @@ function SubstituirContent({ token }: { token: string }) {
     <div>
       <PageHeader
         icon="swap"
-        title="Substituir"
+        title="Noo"
         subtitle="Comeu ou vai comer algo fora do plano, ou está sem um alimento? O Nootr ajusta o resto do dia."
       />
       <div className="mt-10 space-y-6">

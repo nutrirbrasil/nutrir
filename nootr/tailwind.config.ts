@@ -8,23 +8,26 @@ const config: Config = {
   theme: {
     extend: {
       colors: {
-        // Paleta Nootr: preto quente + bordô (oxblood), minimalista, alto
-        // contraste. "gold" é o único outro acento com peso semântico
-        // (confirmação/sucesso), pra nunca competir com o bordô como cor de
-        // marca nem depender de verde genérico de dashboard.
+        // Paleta Nootr: preto #000000 e laranja #F76215 como principais; branco,
+        // laranja fraco (#FF9D6A) e laranja forte (#C04100) como secundárias. Os
+        // cinzas (coal/card/line/muted/faint) são só neutros derivados do preto,
+        // pra dar profundidade a superfícies e textos de apoio. "gold" é o único
+        // outro acento com peso semântico (confirmação/sucesso), pra nunca
+        // competir com o laranja como cor de marca.
         nootr: {
-          black: "#0B0A08",   // fundo base
-          coal: "#141210",    // superfícies elevadas (navbar, footer)
-          card: "#19160F",    // cartões
-          line: "#28241C",    // bordas hairline
-          bordo: "#7D2233",   // bordô primário (ações)
-          bordoDeep: "#4A1420", // bordô escuro (hover, gradientes)
-          bordoSoft: "#C08569", // bordô claro/terracota (acentos, links)
-          wine: "#28110F",    // fundo bordô sutil (chips, faixas)
-          gold: "#C9A24B",    // confirmação/sucesso, único acento fora do bordô
-          cream: "#EFE9DF",   // texto principal
-          muted: "#948D80",   // texto secundário
-          faint: "#5C564A",   // texto terciário / placeholders
+          black: "#000000",       // fundo base
+          coal: "#0A0A0A",        // superfícies elevadas (navbar, footer)
+          card: "#111111",        // cartões
+          line: "#242424",        // bordas hairline
+          orange: "#F76215",      // laranja primário (ações)
+          orangeDeep: "#C04100",  // laranja forte (hover, gradientes)
+          orangeSoft: "#FF9D6A",  // laranja fraco (acentos, links)
+          ember: "#1A0B04",       // fundo laranja sutil (chips, faixas)
+          gold: "#C9A24B",        // confirmação/sucesso, único acento fora do laranja
+          white: "#FFFFFF",       // texto principal
+          muted: "#A3A3A3",       // texto secundário
+          faint: "#6B6B6B",       // texto terciário / placeholders
+          inkMuted: "#5C5C5C",    // texto secundário sobre fundo branco (home)
         },
       },
       fontFamily: {

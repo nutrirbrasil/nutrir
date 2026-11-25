@@ -168,6 +168,16 @@ def _singular(token: str) -> str:
     """Singularização leve PT: 'ovos'->'ovo', 'fatias'->'fatia', 'pães'->'pão' (aprox)."""
     if len(token) > 4 and token.endswith("oes"):  # ex: feijoes -> feijao
         return token[:-3] + "ao"
+    if len(token) > 3 and token.endswith("aes"):  # ex: paes -> pao
+        return token[:-3] + "ao"
+    if len(token) > 4 and token.endswith(("res", "zes")):  # ex: hamburgueres -> hamburguer
+        return token[:-2]
+    if len(token) > 4 and token.endswith("eis"):  # ex: pasteis -> pastel
+        return token[:-3] + "el"
+    if len(token) > 4 and token.endswith("ais"):  # ex: animais -> animal
+        return token[:-3] + "al"
+    if len(token) > 4 and token.endswith("ns"):  # ex: jovens -> jovem
+        return token[:-2] + "m"
     if len(token) > 3 and token.endswith("s"):
         return token[:-1]
     return token
@@ -406,6 +416,15 @@ def preferred_taco_ids(names: list[str] | None) -> set[int]:
     return ids
 
 
+def disliked_taco_ids(prefs: dict | None) -> set[int]:
+    """taco_ids dos alimentos de "Aversão / Não gosto" (escolhidos pela busca da
+    TACO no Perfil). Comparar por id, e não por nome, é o que faz um "Banana,
+    prata" cadastrado bloquear a "Banana prata" do plano, que tem outro nome de
+    exibição. Alimentos que a pessoa citou de próprio punho passam por cima
+    disso (ver noo._resolve_added), é a mesma regra da alergia."""
+    return preferred_taco_ids((prefs or {}).get("dislikes") or [])
+
+
 def search_taco(
     query: str, limit: int = 5, preferred: set[int] = frozenset(),
     tie_resolver: Callable[[str, list[TacoFood]], TacoFood | None] | None = None,
@@ -482,20 +501,37 @@ def search_taco(
 # (450kcal do sanduíche pra só a carne) E bloqueava por glúten um prato que
 # já tinha excluído o pão de propósito. Cai pra busca na TACO, que tem o item
 # certo ("Hambúrguer, bovino, grelhado", só carne, sem pão).
+#
+# Mesma ideia pro PÃO de hambúrguer (achado ao vivo: o Noo pediu os
+# ingredientes de um hambúrguer caseiro, a pessoa disse "pão de hambúrguer" e o
+# pão casou com o sanduíche inteiro, 270 kcal, somando ao disco de carne que
+# ela já tinha dito) e pro hambúrguer de frango/peru, que a TACO/extras têm.
 _COMMON_FOOD_EXCEPTIONS = {
-    "hamburguer": ["carne de hamburguer", "disco de hamburguer", "hamburguer sem pao"],
+    "hamburguer": [
+        "carne de hamburguer", "disco de hamburguer", "hamburguer sem pao",
+        "pao de hamburguer", "paes de hamburguer", "pao para hamburguer", "pao do hamburguer",
+        "hamburguer de frango", "hamburguer de peru",
+        # Receita padrão cadastrada em taco_extra.csv (carne ou frango).
+        "hamburguer caseiro",
+    ],
 }
 
 
 def _match_common(query: str) -> tuple[str, tuple[float, float, float, float, float], float] | None:
     """Devolve (nome, macros_por_porção, quantidade) do item comum encontrado."""
     query_norm = normalize(query)
+    # As chaves e as exceções são escritas no singular ("pao frances"), mas a
+    # pessoa fala no plural ("2 paes franceses", "3 coxinhas"): compara também
+    # contra o texto singularizado palavra a palavra, senão todo plural caía
+    # na busca genérica da TACO e casava com outro alimento.
+    query_sing = " ".join(_singular(t) for t in query_norm.split())
     # Checa chaves mais específicas (mais longas) primeiro para evitar que uma
     # chave curta "roube" o match de uma composta (ex: "x tudo" vs "x salada").
     for name in sorted(_COMMON_FOODS, key=len, reverse=True):
-        if name in query_norm:
+        name_sing = " ".join(_singular(t) for t in name.split())
+        if name in query_norm or name_sing in query_sing:
             exceptions = _COMMON_FOOD_EXCEPTIONS.get(name, ())
-            if any(exc in query_norm for exc in exceptions):
+            if any(exc in query_norm or exc in query_sing for exc in exceptions):
                 continue
             return name, _COMMON_FOODS[name], _extract_count(query_norm, name)
     return None
@@ -671,6 +707,12 @@ _ALLERGEN_FOODS = {
         "nata", "coalhada", "doce de leite", "leite condensado", "chantilly",
         "sorvete", "mussarela", "mozarela", "ricota", "catupiry", "whey",
         "milkshake", "cheeseburger",
+        # Derivados do leite que a TACO/extras listam sem "leite" nem "queijo" no
+        # nome (achado ao varrer a categoria "Leite e derivados" da base).
+        "cream cheese", "bebida lactea", "chamyto", "yakult", "danette", "kefir",
+        "leite fermentado", "petit suisse", "chantili",
+        # Receita padrão (pão, carne, queijo mussarela...) de taco_extra.csv.
+        "hamburguer caseiro",
         # Itens de marca da TACO (ver comentário equivalente em "gluten"):
         # o nome não cita "queijo" mas o sanduíche real tem.
         "big mac", "cheseburguer", "quarteirao",
@@ -724,9 +766,56 @@ _ALLERGEN_FOODS = {
         "camarao", "lagosta", "siri", "caranguejo", "marisco", "ostra",
         "mexilhao", "polvo", "lula", "vieira",
     ],
-    "peixe": ["peixe", "atum", "sardinha", "salmao", "bacalhau", "tilapia", "merluza", "pescada"],
+    "peixe": [
+        "peixe", "atum", "sardinha", "salmao", "bacalhau", "tilapia", "merluza", "pescada",
+        # Peixes da TACO que a lista antiga não pegava (varredura da categoria
+        # "Pescados e frutos do mar"): cação, corimbatá, corvina, lambari...
+        "cacao", "corimba", "corvina", "lambari", "manjuba", "pescadinha", "pintado", "tucunare",
+        "arenque", "linguado", "caviar", "dourada", "abadejo", "haddock", "anchova", "truta",
+        "tainha", "pacu", "tambaqui", "robalo", "badejo", "cavalinha",
+    ],
     "castanha": ["castanha", "noz", "amendoa", "avela", "pistache", "macadamia"],
     "frutose": ["mel", "xarope de milho"],
+}
+
+# Chaves do seletor pronto de alergias/intolerâncias do Perfil (ver
+# components/AllergyPicker.tsx). "Laticínios" é TODO derivado do leite,
+# inclusive o "zero lactose" (por isso a mesma lista da lactose, mas sem a
+# isenção de "sem lactose", que só vale pra chave "lactose"), e "Oleaginosas"
+# são as nozes e castanhas (a chave antiga "castanha" segue valendo pra quem
+# já digitou).
+_ALLERGEN_FOODS["laticinios"] = list(_ALLERGEN_FOODS["lactose"])
+_ALLERGEN_FOODS["oleaginosas"] = [*_ALLERGEN_FOODS["castanha"], "nozes"]
+
+# Dietas vegetarianas, escolhidas na mesma lista de restrições do Perfil. A
+# lista de carnes foi conferida contra a categoria "Carnes e derivados" da base
+# (ver os testes). "galinha" e "coxa" ficam de fora de propósito: "Ovo de
+# galinha" não é carne, e frango/sobrecoxa já cobrem o resto.
+_MEAT_TERMS = [
+    "carne", "bovin", "frango", "porco", "suin", "linguica", "salsicha", "presunto", "mortadela",
+    "salame", "bacon", "peru", "pato", "cordeiro", "ovino", "caprino", "cabrito", "coelho", "figado",
+    "coracao", "moela", "charque", "costela", "picanha", "alcatra", "fraldinha", "patinho",
+    "contrafile", "mignon", "acem", "lagarto", "maminha", "cupim", "musculo", "paio", "lombo", "pernil",
+    "torresmo", "bisteca", "chuleta", "bife", "coxao", "quibe", "kafta", "almondega", "hamburguer", "nuggets", "coxinha",
+    "sobrecoxa", "apresuntado", "blanquet", "galeto", "rabada", "dobradinha", "mocoto", "buchada",
+    "feijoada", "strogonoff", "estrogonofe", "banha", "toucinho", "tutano", "caldo de galinha",
+    # Gelatina e geleia de mocotó são de origem animal (colágeno).
+    "gelatina",
+]
+# Ovolactovegetariano come ovos e laticínios, mas nada de carne, peixe e frutos do mar.
+_ALLERGEN_FOODS["ovolactovegetariano"] = [
+    *_MEAT_TERMS, *_ALLERGEN_FOODS["peixe"], *_ALLERGEN_FOODS["frutos do mar"],
+]
+# "Vegetariano" (estrito): além disso, nada de ovos nem laticínios.
+_ALLERGEN_FOODS["vegetariano"] = [
+    *_ALLERGEN_FOODS["ovolactovegetariano"], *_ALLERGEN_FOODS["ovo"], *_ALLERGEN_FOODS["laticinios"],
+]
+
+# Nome no plural/singular ou como aparece na tela -> chave acima.
+_ALLERGY_KEY_ALIASES = {
+    "peixes": "peixe",
+    "laticinio": "laticinios",
+    "oleaginosa": "oleaginosas",
 }
 
 # Alimentos cujo nome CONTÉM um termo da lista acima mas que não têm o
@@ -742,6 +831,19 @@ _ALLERGEN_EXCEPTIONS = {
     # _COMMON_FOODS que pressupõe pão). É carne pura, sem glúten nenhum.
     "gluten": ["pao de queijo", "pao de tapioca", "carne de hamburguer"],
 }
+# Leite vegetal não é laticínio: mesmas exceções da lactose.
+_ALLERGEN_EXCEPTIONS["laticinios"] = _ALLERGEN_EXCEPTIONS["lactose"]
+# Itens de origem vegetal que o nome faria parecer carne (ou que citam a própria
+# palavra "vegetariano"): hambúrguer de soja, quibebe (abóbora), o pão de
+# hambúrguer, "carne vegetal"...
+_PLANT_BASED_NAMES = [
+    "vegetariano", "vegetal", "vegano", "vegana", "de soja", "de jaca", "de palmito",
+    "quibebe", "pao de hamburguer", "tofu",
+]
+# "Couve, manteiga" é uma verdura, não manteiga (lista compartilhada com a lactose).
+_ALLERGEN_EXCEPTIONS["laticinios"].append("couve")
+_ALLERGEN_EXCEPTIONS["ovolactovegetariano"] = list(_PLANT_BASED_NAMES)
+_ALLERGEN_EXCEPTIONS["vegetariano"] = [*_PLANT_BASED_NAMES, *_ALLERGEN_EXCEPTIONS["laticinios"]]
 
 # "Sem glúten", "zero lactose", "0% lactose": o nome do alimento afirma a
 # AUSÊNCIA do alérgeno, o oposto do que a busca por substring concluiria.
@@ -799,6 +901,7 @@ def matches_allergen(food_name: str, allergies: list[str]) -> bool:
         allergy_norm = normalize(allergy).strip()
         if not allergy_norm:
             continue
+        allergy_norm = _ALLERGY_KEY_ALIASES.get(allergy_norm, allergy_norm)
         # "Pão de forma SEM glúten" é seguro justamente pra quem tem a alergia.
         if _declares_free_of(name_norm, allergy_norm):
             continue

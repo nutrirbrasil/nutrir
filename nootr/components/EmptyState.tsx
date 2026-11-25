@@ -28,7 +28,7 @@ export function EmptyState({
       <span className="icon-badge-lg mb-4">
         <Icon name={icon} size={22} />
       </span>
-      <p className="text-sm font-semibold text-nootr-cream">{title}</p>
+      <p className="text-sm font-semibold text-nootr-white">{title}</p>
       <p className="mt-1.5 max-w-sm text-xs leading-relaxed text-nootr-muted">{description}</p>
       {action && (
         <Link href={action.href} className="btn-secondary mt-5 text-xs">

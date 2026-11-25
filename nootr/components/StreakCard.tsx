@@ -36,7 +36,7 @@ export function StreakCard({ token }: { token: string }) {
       <div className="flex flex-wrap items-end justify-between gap-4">
         <div>
           <p className="label-caps mb-0">Sequência</p>
-          <p className="mt-1 font-display text-4xl leading-none text-nootr-cream">
+          <p className="mt-1 font-display text-4xl leading-none text-nootr-white">
             {current}
             <span className="ml-1.5 text-base text-nootr-muted">
               {current === 1 ? "dia" : "dias"}
@@ -64,9 +64,9 @@ export function StreakCard({ token }: { token: string }) {
                   title={dayDate.toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}
                   className={
                     d.used
-                      ? "flex h-8 w-8 items-center justify-center rounded-full border border-nootr-bordo bg-nootr-bordo/90 text-nootr-cream"
+                      ? "flex h-8 w-8 items-center justify-center rounded-full border border-nootr-orange bg-nootr-orange/90 text-nootr-white"
                       : isToday
-                      ? "flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-nootr-bordo/50 text-nootr-faint"
+                      ? "flex h-8 w-8 items-center justify-center rounded-full border border-dashed border-nootr-orange/50 text-nootr-faint"
                       : "flex h-8 w-8 items-center justify-center rounded-full border border-nootr-line text-nootr-faint"
                   }
                 >

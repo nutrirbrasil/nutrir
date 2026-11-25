@@ -9,7 +9,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.auth import CurrentUser, get_current_user
 from backend.app.data.taco import load_taco_foods
-from backend.app.services import ai, repository
+from backend.app.services import repository
 from backend.app.services.nutrition import scale_food
 
 
@@ -142,6 +142,9 @@ def test_substitution_applies_day_topup_when_gap_is_big(client, fake_day_plan, m
     # força o gatilho do top-up independente do tamanho real da diferença.
     monkeypatch.setattr(diet_engine, "calorie_tolerance", lambda calories: 0.0)
     monkeypatch.setattr(day_topup, "_TOPUP_PROTEIN_THRESHOLD", 0.0)
+    # O que está sob teste é a IA completar o dia; a reescala de porção
+    # (tighten_macros) fecharia essa lacuna sozinha antes de chegar nela.
+    monkeypatch.setattr(diet_engine, "tighten_macros", lambda *a, **k: False)
     monkeypatch.setattr(
         substitutions_route.ai, "suggest_day_topup",
         lambda pending_meals, gap_calories, gap_protein, gap_fat=0.0, near_ceiling_foods=None, protein_poor_meals=None, preferences=None: {
@@ -733,6 +736,49 @@ def test_profile_calculates_mifflin(client, monkeypatch):
     assert resp.status_code == 200
     # Mifflin: 10*80 + 6.25*180 − 5*30 + 5 = 1780 → ×1.55 = 2759
     assert stored["target_calories"] == 2759
+
+
+def _put_profile_with_objective(client, monkeypatch, objective, formula):
+    stored = {}
+
+    def fake_upsert(user, patch):
+        stored.update(patch)
+        return {"user_id": user.id, **patch}
+
+    monkeypatch.setattr(repository, "get_profile", lambda user: None)
+    monkeypatch.setattr(repository, "upsert_profile", fake_upsert)
+    resp = client.put(
+        "/nootr/profile",
+        json={"sex": "m", "age": 30, "weight_kg": 80, "height_cm": 180,
+              "activity_level": "moderado", "formula": formula, "objective": objective},
+    )
+    return resp, stored
+
+
+def test_profile_objective_recomposition_uses_the_same_formula_as_weight_loss(client, monkeypatch):
+    # Recomposição corporal calcula igual perda de peso (Mifflin) e o objetivo
+    # escolhido fica salvo pra tela reabrir nele, já que a fórmula sozinha não
+    # distingue os dois.
+    resp_loss, loss = _put_profile_with_objective(client, monkeypatch, "weight_loss", "mifflin_st_jeor")
+    resp_recomp, recomp = _put_profile_with_objective(client, monkeypatch, "recomposition", "mifflin_st_jeor")
+    assert resp_loss.status_code == resp_recomp.status_code == 200
+    assert recomp["formula"] == loss["formula"] == "mifflin_st_jeor"
+    assert recomp["target_calories"] == loss["target_calories"] == 2759
+    assert (loss["objective"], recomp["objective"]) == ("weight_loss", "recomposition")
+    assert resp_recomp.json()["objective"] == "recomposition"
+
+
+def test_profile_objective_hypertrophy_uses_harris_benedict(client, monkeypatch):
+    # Mesmo que o corpo mande a fórmula errada, o objetivo manda nela.
+    resp, saved = _put_profile_with_objective(client, monkeypatch, "hypertrophy", "mifflin_st_jeor")
+    assert resp.status_code == 200
+    assert saved["formula"] == "harris_benedict"
+    assert saved["objective"] == "hypertrophy"
+
+
+def test_profile_rejects_unknown_objective(client, monkeypatch):
+    resp, _ = _put_profile_with_objective(client, monkeypatch, "muscle_gain", "harris_benedict")
+    assert resp.status_code == 422
 
 
 def test_profile_saves_custom_g_per_kg_and_reflects_in_targets(client, monkeypatch):

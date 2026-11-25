@@ -157,6 +157,10 @@ _UNIT_OVERRIDE_BY_FOOD = {
     # pães/salgados unitários (fatias/pratos por peso ficam de fora)
     "pao frances": 50,
     "pao de queijo": 20,
+    # antes de "hamburguer": a tabela vale pela PRIMEIRA chave que casa, e o pão
+    # de hambúrguer (~60g) não é o disco de carne (90g).
+    "hamburguer caseiro": 300,  # sanduíche completo da receita padrão (taco_extra.csv)
+    "pao de hamburguer": 60,
     "hamburguer": 90,
     "pastel": 50,
     "coxinha": 70,
@@ -407,7 +411,38 @@ def _parse_quantity_and_unit(text: str, food_hint: str = "") -> tuple[float, str
                 grams, key = resolved
                 return _WORD_QTY[tok], key, grams
 
+    # 3) O próprio nome do alimento como unidade: "1 bombom", "2 bananas",
+    # "dois ovos". Sem isso a quantidade não era reconhecida e quem chama
+    # caía na porção de referência do alimento (achado ao vivo: "1 bombom
+    # Ouro Branco" virou 150g e 795 kcal, a unidade real é 20g).
+    hint_words = {_singular_word(w) for w in hint_norm.split() if len(w) >= 3}
+    spoken = [(float(m.group(1).replace(",", ".")), m.group(2)) for m in re.finditer(r"(\d+(?:[.,]\d+)?)\s+([a-z]+)", norm)]
+    spoken += [(_WORD_QTY[tok], tokens[i + 1]) for i, tok in enumerate(tokens[:-1]) if tok in _WORD_QTY]
+    for qty, word in spoken:
+        if _singular_word(word) in hint_words:
+            resolved = _resolve_unit("unidade", norm, None, hint_norm)
+            if resolved is not None:
+                return qty, "unidade", resolved[0]
+
     return None
+
+
+def _singular_word(word: str) -> str:
+    """Singular aproximado de uma palavra já normalizada (sem acento), só pra
+    comparar "bombons" com "bombom" e "ovos" com "ovo"."""
+    if len(word) > 4 and word.endswith(("oes", "aes")):
+        return word[:-3] + "ao"
+    if len(word) > 4 and word.endswith(("res", "zes")):
+        return word[:-2]
+    if len(word) > 4 and word.endswith("eis"):
+        return word[:-3] + "el"
+    if len(word) > 4 and word.endswith("ais"):
+        return word[:-3] + "al"
+    if len(word) > 3 and word.endswith("ns"):
+        return word[:-2] + "m"
+    if len(word) > 3 and word.endswith("s"):
+        return word[:-1]
+    return word
 
 
 def parse_portion(text: str, food_hint: str = "") -> float | None:

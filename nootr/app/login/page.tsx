@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { supabase } from "@/lib/supabase";
@@ -15,6 +15,20 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+
+  // Vindo do site de vendas: "Continuar com o Google" (?google=1) já abre o
+  // Google, e "Registrar minha dieta" (?modo=cadastro) abre em criar conta. O
+  // OAuth precisa começar AQUI (endereço do app), senão o retorno não acha a
+  // sessão iniciada.
+  const started = useRef(false); // o StrictMode do dev roda o efeito 2x: o OAuth não pode abrir duas vezes
+  useEffect(() => {
+    if (started.current) return;
+    started.current = true;
+    const params = new URLSearchParams(window.location.search);
+    if (params.get("modo") === "cadastro") setMode("signup");
+    if (params.get("google") === "1") void handleGoogleLogin();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function handleGoogleLogin() {
     setError("");
@@ -53,8 +67,8 @@ export default function LoginPage() {
 
   return (
     <div className="mx-auto flex min-h-[60vh] max-w-sm flex-col justify-center">
-      <div className="divider-bordo mb-5" />
-      <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">
+      <div className="divider-orange mb-5" />
+      <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">
         {mode === "signin" ? "Entrar" : "Criar conta"}
       </h1>
       <p className="mt-2 text-sm text-nootr-muted">
@@ -110,7 +124,7 @@ export default function LoginPage() {
           />
         </div>
 
-        {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
+        {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
         {info && <p className="text-sm text-nootr-gold">{info}</p>}
 
         <button type="submit" disabled={loading} className="btn-primary w-full py-3">
@@ -125,18 +139,18 @@ export default function LoginPage() {
           setError("");
           setInfo("");
         }}
-        className="mt-6 text-sm text-nootr-muted transition-colors hover:text-nootr-bordoSoft"
+        className="mt-6 text-sm text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
       >
         {mode === "signin" ? "Não tem conta? Criar uma" : "Já tem conta? Entrar"}
       </button>
 
       <p className="mt-10 text-center text-[11px] leading-relaxed text-nootr-faint">
         Ao continuar, você concorda com os{" "}
-        <Link href="/termos" className="underline decoration-nootr-bordo/50 hover:text-nootr-muted">
+        <Link href="/termos" className="underline decoration-nootr-orange/50 hover:text-nootr-muted">
           Termos de uso
         </Link>{" "}
         e a{" "}
-        <Link href="/privacidade" className="underline decoration-nootr-bordo/50 hover:text-nootr-muted">
+        <Link href="/privacidade" className="underline decoration-nootr-orange/50 hover:text-nootr-muted">
           Política de privacidade
         </Link>
         .

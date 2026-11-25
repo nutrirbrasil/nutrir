@@ -111,7 +111,6 @@ def test_rebalance_favors_meal_furthest_below_its_own_target(diet):
     lanche_before = _total_kcal([m for m in diet["meals"] if m["id"] == "meal-3"])
     assert cafe_before != lanche_before  # pré-condição: partem de bases diferentes
 
-    meal = next(m for m in diet["meals"] if m["id"] == "meal-2")
     bigger_addition = _scaled(410, 250)  # bastante proteína/caloria a mais no almoço
     r = diet_engine.log_will_eat_different(diet, [], [bigger_addition], "meal-2", already_eaten_ids=[])
     assert r["rebalanced"] is True
@@ -354,7 +353,6 @@ def test_apply_changes_handles_several_meals_at_once(diet):
     # refeições diferentes. As duas trocas valem, e o rebalanceamento roda
     # UMA vez (as refeições não mencionadas é que absorvem a diferença).
     cafe = next(m for m in diet["meals"] if m["id"] == "meal-1")
-    lanche = next(m for m in diet["meals"] if m["id"] == "meal-3")
     r = diet_engine.apply_changes(diet, [
         {"meal_id": "meal-1", "skipped_names": [cafe["foods"][0]["name"]], "new_foods": []},
         {"meal_id": "meal-3", "skipped_names": [], "new_foods": [_scaled(410, 100)]},

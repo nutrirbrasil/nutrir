@@ -66,7 +66,7 @@ const ICON_MANUAL = (
 );
 
 const WELCOME_OPTION_CLASS =
-  "group block w-full rounded-xl bg-nootr-black/30 p-4 text-left transition-all duration-200 hover:bg-nootr-wine/20";
+  "group block w-full rounded-xl bg-nootr-black/30 p-4 text-left transition-all duration-200 hover:bg-nootr-ember/20";
 
 /** Linha de opção da tela inicial de montagem (ícone + título + descrição +
  * seta, ou selo "Pro" com cadeado quando bloqueada no plano Basic). */
@@ -83,15 +83,15 @@ function WelcomeOption({
 }) {
   return (
     <span className="flex w-full items-center gap-4">
-      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-nootr-wine/30 text-nootr-bordoSoft transition-colors group-hover:text-nootr-cream">
+      <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-lg bg-nootr-ember/30 text-nootr-orangeSoft transition-colors group-hover:text-nootr-white">
         {icon}
       </span>
       <span className="min-w-0 flex-1">
-        <span className="block text-sm font-semibold text-nootr-cream">{title}</span>
+        <span className="block text-sm font-semibold text-nootr-white">{title}</span>
         <span className="mt-0.5 block text-xs leading-relaxed text-nootr-muted">{subtitle}</span>
       </span>
       {locked ? (
-        <span className="flex shrink-0 items-center gap-1 rounded-full bg-nootr-wine/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-caps text-nootr-bordoSoft">
+        <span className="flex shrink-0 items-center gap-1 rounded-full bg-nootr-ember/40 px-2 py-0.5 text-[10px] font-bold uppercase tracking-caps text-nootr-orangeSoft">
           <svg width="9" height="9" viewBox="0 0 12 12" fill="none" aria-hidden>
             <rect x="2" y="5.5" width="8" height="5" rx="1" stroke="currentColor" strokeWidth="1.1" />
             <path d="M3.5 5.5V4a2.5 2.5 0 0 1 5 0v1.5" stroke="currentColor" strokeWidth="1.1" strokeLinecap="round" />
@@ -108,7 +108,7 @@ function WelcomeOption({
           strokeWidth="1.5"
           strokeLinecap="round"
           strokeLinejoin="round"
-          className="shrink-0 text-nootr-faint transition-all group-hover:translate-x-0.5 group-hover:text-nootr-bordoSoft"
+          className="shrink-0 text-nootr-faint transition-all group-hover:translate-x-0.5 group-hover:text-nootr-orangeSoft"
           aria-hidden
         >
           <path d="M9 6l6 6-6 6" />
@@ -454,8 +454,8 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
     return (
       <div className="mx-auto max-w-xl">
         <div className="card">
-          <p className="label-caps text-nootr-bordoSoft">Vamos começar</p>
-          <h2 className="mt-2 font-display text-2xl text-nootr-cream sm:text-3xl">Você já tem uma dieta?</h2>
+          <p className="label-caps text-nootr-orangeSoft">Vamos começar</p>
+          <h2 className="mt-2 font-display text-2xl text-nootr-white sm:text-3xl">Você já tem uma dieta?</h2>
           <p className="mt-1.5 text-xs text-nootr-muted sm:text-sm">
             Escolha como quer começar seu plano alimentar. Você pode mudar depois.
           </p>
@@ -556,12 +556,12 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             </p>
           ) : (
             <>
-              <p className="mt-2 text-xs text-nootr-bordoSoft">{GENERATE_DIET_WARNING}</p>
+              <p className="mt-2 text-xs text-nootr-orangeSoft">{GENERATE_DIET_WARNING}</p>
 
               <ol className="mt-4 space-y-2 text-xs text-nootr-muted">
                 {GENERATE_DIET_STEPS.map((step, i) => (
                   <li key={step} className="flex gap-2">
-                    <span className="shrink-0 font-semibold text-nootr-bordoSoft">{i + 1}.</span>
+                    <span className="shrink-0 font-semibold text-nootr-orangeSoft">{i + 1}.</span>
                     <span>{step}</span>
                   </li>
                 ))}
@@ -572,7 +572,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                 acompanhamento nutricional e um desconto exclusivo para usuários do Nootr Pro, acesse{" "}
                 <Link
                   href={NOOTRICIONISTA_PATH}
-                  className="text-nootr-bordoSoft underline decoration-nootr-bordo/50 hover:text-nootr-cream"
+                  className="text-nootr-orangeSoft underline decoration-nootr-orange/50 hover:text-nootr-white"
                 >
                   &quot;Nootricionista&quot;
                 </Link>
@@ -580,7 +580,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               </p>
 
               {!profile?.target_calories && (
-                <p className="mt-4 text-xs text-nootr-bordoSoft">
+                <p className="mt-4 text-xs text-nootr-orangeSoft">
                   Defina sua meta calórica em Perfil antes de gerar.
                 </p>
               )}
@@ -605,7 +605,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             lê o documento, monta as refeições e também guarda alergias, gostos e substituições que ela já
             tenha sugerido.
           </p>
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-nootr-line px-4 py-8 text-center transition-colors hover:border-nootr-bordo/60">
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-nootr-line px-4 py-8 text-center transition-colors hover:border-nootr-orange/60">
             <input
               type="file"
               accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -613,7 +613,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
             />
             <span className="text-2xl">📄</span>
-            <span className="text-sm text-nootr-cream">
+            <span className="text-sm text-nootr-white">
               {importFile ? importFile.name : "Clique para escolher o arquivo (PDF, Word ou Excel)"}
             </span>
             {!importFile && <span className="text-xs text-nootr-faint">Máximo 15MB</span>}
@@ -645,10 +645,10 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                   <button
                     key={label}
                     onClick={() => switchSlot(i)}
-                    className={`chip ${slot === i ? "chip-active" : ""} ${diets.some((d) => d.weekday === i) ? "border-nootr-bordo/50" : ""}`}
+                    className={`chip ${slot === i ? "chip-active" : ""} ${diets.some((d) => d.weekday === i) ? "border-nootr-orange/50" : ""}`}
                   >
                     {label}
-                    {diets.some((d) => d.weekday === i) && <span className="ml-1 text-nootr-bordoSoft">•</span>}
+                    {diets.some((d) => d.weekday === i) && <span className="ml-1 text-nootr-orangeSoft">•</span>}
                   </button>
                 ))}
               </div>
@@ -686,9 +686,9 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
           )}
         </>
       ) : (
-        <p className="mt-8 rounded-xl bg-nootr-wine/30 px-4 py-3 text-xs text-nootr-muted">
-          Plano <strong className="text-nootr-cream">Basic</strong>, 1 dieta base para todos os dias. No{" "}
-          <strong className="text-nootr-bordoSoft">Pro</strong>: uma dieta por dia da semana (ou um plano único,
+        <p className="mt-8 rounded-xl bg-nootr-ember/30 px-4 py-3 text-xs text-nootr-muted">
+          Plano <strong className="text-nootr-white">Basic</strong>, 1 dieta base para todos os dias. No{" "}
+          <strong className="text-nootr-orangeSoft">Pro</strong>: uma dieta por dia da semana (ou um plano único,
           se preferir) e importação por IA.
         </p>
       ))}
@@ -745,11 +745,11 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                   </div>
                 </div>
                 <div className="flex shrink-0 gap-2 pb-2.5 text-xs text-nootr-muted">
-                  <button type="button" title="Mover para cima" disabled={i === 0} onClick={() => moveMeal(i, -1)} className="transition-colors hover:text-nootr-cream disabled:opacity-30">↑</button>
-                  <button type="button" title="Mover para baixo" disabled={i === meals.length - 1} onClick={() => moveMeal(i, 1)} className="transition-colors hover:text-nootr-cream disabled:opacity-30">↓</button>
-                  <button type="button" title="Duplicar" onClick={() => duplicateMeal(i)} className="transition-colors hover:text-nootr-bordoSoft">duplicar</button>
+                  <button type="button" title="Mover para cima" disabled={i === 0} onClick={() => moveMeal(i, -1)} className="transition-colors hover:text-nootr-white disabled:opacity-30">↑</button>
+                  <button type="button" title="Mover para baixo" disabled={i === meals.length - 1} onClick={() => moveMeal(i, 1)} className="transition-colors hover:text-nootr-white disabled:opacity-30">↓</button>
+                  <button type="button" title="Duplicar" onClick={() => duplicateMeal(i)} className="transition-colors hover:text-nootr-orangeSoft">duplicar</button>
                   {meals.length > 1 && (
-                    <button type="button" onClick={() => setMeals((prev) => prev.filter((_, j) => j !== i))} className="transition-colors hover:text-nootr-bordoSoft">remover</button>
+                    <button type="button" onClick={() => setMeals((prev) => prev.filter((_, j) => j !== i))} className="transition-colors hover:text-nootr-orangeSoft">remover</button>
                   )}
                 </div>
               </div>
@@ -779,7 +779,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               type="button"
               onClick={handleRestoreDiet}
               disabled={restoring}
-              className="mt-2 w-full text-center text-xs text-nootr-muted transition-colors hover:text-nootr-bordoSoft disabled:opacity-60"
+              className="mt-2 w-full text-center text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft disabled:opacity-60"
               title="Volta esta dieta exatamente como o Nootr entregou, desfazendo suas alterações"
             >
               {restoring ? "Restaurando…" : "↺ Restaurar dieta do Nootr"}
@@ -793,7 +793,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                   setMeals((prev) => prev.map((m) => ({ ...m, foods: [] })));
                 }
               }}
-              className="mt-2 w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+              className="mt-2 w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
             >
               Limpar dieta (remover todos os alimentos)
             </button>
@@ -803,7 +803,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         <aside className="h-fit lg:sticky lg:top-24">
           <div className="card">
             <p className="label-caps">Resumo do dia</p>
-            <p className="mt-1 font-display text-4xl text-nootr-cream sm:text-5xl">
+            <p className="mt-1 font-display text-4xl text-nootr-white sm:text-5xl">
               {totals.calories}
               <span className="ml-1 text-base text-nootr-muted sm:text-lg">kcal</span>
               {profile?.target_calories && (
@@ -811,7 +811,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               )}
             </p>
             {profile?.target_calories && totals.calories > profile.target_calories && (
-              <p className="mt-1 text-xs font-semibold text-nootr-bordoSoft">
+              <p className="mt-1 text-xs font-semibold text-nootr-orangeSoft">
                 +{Math.round(totals.calories - profile.target_calories)} kcal acima da meta
               </p>
             )}
@@ -825,12 +825,12 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             {!targets && (
               <p className="mt-3 text-xs text-nootr-faint">
                 Defina suas metas de macro no{" "}
-                <button onClick={() => router.push("/perfil")} className="text-nootr-bordoSoft hover:underline">perfil</button>{" "}
+                <button onClick={() => router.push("/perfil")} className="text-nootr-orangeSoft hover:underline">perfil</button>{" "}
                 para comparar aqui.
               </p>
             )}
 
-            {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
+            {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
             {savedMsg && <p className="mt-4 text-sm text-nootr-gold">{savedMsg}</p>}
 
             <button onClick={handleSave} disabled={saving} className="btn-primary mt-5 w-full">
@@ -873,7 +873,7 @@ function MacroLine({
     <div>
       <div className="flex items-baseline justify-between">
         <span className="text-nootr-muted">{label}</span>
-        <span className="tabular-nums text-nootr-cream">
+        <span className="tabular-nums text-nootr-white">
           {grams}g <span className="text-xs text-nootr-faint">({pct}%)</span>
           {targetG != null && (
             <span className="text-xs text-nootr-faint">
@@ -884,7 +884,7 @@ function MacroLine({
         </span>
       </div>
       {isOver && (
-        <p className="mt-0.5 text-right text-xs font-semibold text-nootr-bordoSoft">
+        <p className="mt-0.5 text-right text-xs font-semibold text-nootr-orangeSoft">
           +{Math.round(excess)}g acima da meta
         </p>
       )}
@@ -892,7 +892,7 @@ function MacroLine({
         <div className="mt-1 h-1 overflow-hidden rounded-full bg-nootr-line">
           <div
             className={`h-full rounded-full bg-gradient-to-r ${
-              isOver ? "from-nootr-bordoSoft to-nootr-bordoSoft" : "from-nootr-bordoDeep to-nootr-bordo"
+              isOver ? "from-nootr-orangeSoft to-nootr-orangeSoft" : "from-nootr-orangeDeep to-nootr-orange"
             }`}
             style={{ width: `${pctOfTarget}%` }}
           />

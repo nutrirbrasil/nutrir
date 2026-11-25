@@ -30,3 +30,18 @@ def test_prompt_demands_a_protein_food_when_protein_gap_is_large(monkeypatch):
 def test_prompt_has_no_protein_priority_for_small_protein_gap(monkeypatch):
     prompt = _prompt_for(monkeypatch, gap_protein=4.0)
     assert "PRIORIDADE" not in prompt
+
+
+def test_restrictions_text_explains_the_picker_options_to_the_model():
+    # "Vegetariano" solto na lista de alergias confundiria a IA: o prompt explica o que cada
+    # opção do seletor do Perfil significa, e "Laticínios" inclui o zero lactose.
+    from backend.app.services.ai import gemini
+
+    text = gemini._restrictions_text({"allergies": ["Glúten", "Laticínios", "Vegetariano", "Frutos do mar"]})
+    assert "Glúten" in text
+    assert "zero lactose" in text
+    assert "NADA de carnes" in text and "ovos" in text
+    assert "exceto peixes" in text
+    assert gemini._restrictions_text({"allergies": []}) == "nenhuma informada"
+    assert gemini._restrictions_text({}, "nenhuma") == "nenhuma"
+    assert "ovos e laticínios podem" in gemini._restrictions_text({"allergies": ["ovolactovegetariano"]})

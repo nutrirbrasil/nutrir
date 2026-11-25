@@ -19,7 +19,7 @@ export function SectionHeader({
         <Icon name={icon} size={18} />
       </span>
       <div className="min-w-0">
-        <p className="font-display text-lg leading-tight text-nootr-cream">{title}</p>
+        <p className="font-display text-lg leading-tight text-nootr-white">{title}</p>
         {subtitle && <p className="mt-0.5 text-xs leading-relaxed text-nootr-muted">{subtitle}</p>}
       </div>
     </div>

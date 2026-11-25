@@ -11,6 +11,7 @@ Limite diário por plano (ver services/plan_limits.NOO_DAILY_MESSAGES): cada
 mensagem é uma chamada de IA, então nem o Pro é ilimitado aqui.
 """
 import base64
+import re
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from pydantic import BaseModel, Field
@@ -57,6 +58,54 @@ def _disambiguates_addition_vs_replacement(text_norm: str) -> bool:
     é pra ENTRAR NO LUGAR da refeição planejada ou ALÉM dela, dispensando a
     pergunta de esclarecimento (ver _AMBIGUOUS_ADDITION_RATIO)."""
     return any(p in text_norm for p in (*_ADDITION_CLEAR_PHRASES, *_REPLACEMENT_CLEAR_PHRASES))
+
+
+_NAME_STOPWORDS = {"de", "da", "do", "das", "dos", "com", "em", "e", "a", "o", "na", "no"}
+
+
+def _name_tokens(name: str) -> set[str]:
+    return {
+        food_matcher._singular(t) for t in food_matcher.normalize(name).split() if t not in _NAME_STOPWORDS
+    }
+
+
+def _match_skipped(foods: list[dict], skipped: list[str]) -> tuple[list[str], list[str]]:
+    """Casa os nomes que a IA pôs em `skipped` com os alimentos reais da
+    refeição. Devolve (nomes dos alimentos a tirar, nomes que não casaram).
+
+    O nome nem sempre volta idêntico: a IA encurta ("ovo" pra "Ovo de galinha")
+    ou repete a quantidade da tabela ("Pão de forma sem glúten (2 fatias)").
+    Igualdade exata deixava o item no plano enquanto a `reply` dizia que tinha
+    saído. Aqui vale igualdade, ou um nome contido no outro (por palavras), e
+    só quando UM alimento é o melhor candidato: com dois empatados ("pão" com
+    pão de forma e pão francês na mesma refeição) não chuta qual tirar."""
+    matched: list[str] = []
+    not_found: list[str] = []
+    for raw in skipped:
+        key = food_matcher.normalize(raw).split()
+        exact = [f for f in foods if food_matcher.normalize(f["name"]).split() == key]
+        if exact:
+            candidates = exact
+        else:
+            tokens = _name_tokens(raw)
+            named = [f for f in foods if tokens and tokens <= _name_tokens(f["name"])]
+            if named:
+                # A IA encurtou o nome: só vale se um alimento é o único que o contém.
+                candidates = named if len(named) == 1 else []
+            else:
+                # A IA acrescentou palavras (quantidade da tabela): vence o alimento
+                # cujo nome inteiro aparece no texto dela, com mais palavras.
+                inside = [(len(ft), f) for f in foods if (ft := _name_tokens(f["name"])) and ft <= tokens]
+                top = max((n for n, _ in inside), default=0)
+                best = [f for n, f in inside if n == top]
+                candidates = best if len(best) == 1 else []
+        if candidates:
+            name = candidates[0]["name"]
+            if name not in matched:
+                matched.append(name)
+        else:
+            not_found.append(raw)
+    return matched, not_found
 
 
 class NooMessageIn(BaseModel):
@@ -111,6 +160,7 @@ def _resolve_added(
     ter comido a versão comum (achado testando ao vivo)."""
     tie_resolver = ai.build_country_tie_resolver(country)
     allergies = prefs.get("allergies") or []
+    disliked_ids = food_matcher.disliked_taco_ids(prefs)
 
     out: list[dict] = []
     for item in items:
@@ -164,7 +214,11 @@ def _resolve_added(
         # "Hamburguer", que
         # por padrão conta como glúten). Concatenado, o "sem pão" e o
         # "hamburguer" ficam visíveis juntos pra `matches_allergen` decidir.
-        blocks = food_matcher.matches_allergen(f"{match.name} {item['name']}", allergies)
+        # Aversão ("Não gosto") segue a mesma regra da alergia: a IA não escolhe
+        # esse alimento por conta própria, mas se a PESSOA citou, vale.
+        blocks = food_matcher.matches_allergen(f"{match.name} {item['name']}", allergies) or (
+            match.taco_id is not None and match.taco_id in disliked_ids
+        )
         if not user_named_it and blocks:
             if blocked_allergens is not None:
                 blocked_allergens.append(match.name)
@@ -192,20 +246,22 @@ def _resolve_added(
     return out
 
 
-_GAP_NOTE_PROTEIN_G = 10.0
+_ONLY_WORD = re.compile(r"(?<![a-z])(apenas|so|somente)(?![a-z])")
 
 
 def _day_gap_note(result: dict) -> str | None:
     """Frase honesta com o que o dia ainda deve/passa da meta depois do ajuste,
-    ou None se fechou dentro da tolerância (mesmos limiares do day_topup)."""
+    ou None se fechou dentro da tolerância (calorias: diet_engine.calorie_tolerance;
+    proteína e gordura: diet_engine.MACRO_TOLERANCE_G, pra cima e pra baixo)."""
     cal = result.get("remaining_calories") or 0
-    prot = result.get("remaining_protein_g") or 0
     tolerance = diet_engine.calorie_tolerance(result["targets"]["calories"])
     parts = []
     if abs(cal) > tolerance:
         parts.append(f"{abs(round(cal))} kcal {'abaixo' if cal > 0 else 'acima'} da meta")
-    if prot >= _GAP_NOTE_PROTEIN_G:
-        parts.append(f"{round(prot)}g de proteína abaixo da meta")
+    for key, label in (("remaining_protein_g", "proteína"), ("remaining_fat_g", "gordura")):
+        gap = result.get(key) or 0
+        if abs(gap) > diet_engine.MACRO_TOLERANCE_G:
+            parts.append(f"{abs(round(gap))}g de {label} {'abaixo' if gap > 0 else 'acima'} da meta")
     if not parts:
         return None
     return (
@@ -432,6 +488,7 @@ def _run_turn(
     changes: list[dict] = []
     unresolved_foods: list[str] = []
     unresolved_meal_names: list[str] = []
+    unmatched_skipped: list[tuple[str, list[str]]] = []  # (refeição, nomes que não casaram com nada)
     blocked_allergen_foods: list[str] = []
     # Rede de segurança determinística pra regra 12 do prompt: se QUALQUER
     # refeição desta mensagem tem um item de "added" sem quantidade, a
@@ -492,10 +549,9 @@ def _run_turn(
             if not change["added"]:
                 continue
             meal = new_meal(change["meal"], change.get("time") or "")
-        skipped_names = [
-            f["name"] for f in meal["foods"]
-            if any(food_matcher.normalize(s) == food_matcher.normalize(f["name"]) for s in change["skipped"])
-        ]
+        skipped_names, not_found = _match_skipped(meal["foods"], change["skipped"])
+        if not_found:
+            unmatched_skipped.append((meal["name"], not_found))
         # Rede de segurança determinística: uma refeição sendo esvaziada por
         # completo (tudo em skipped, nada em added) só faz sentido se a
         # pessoa mencionou essa refeição na mensagem atual. Já vimos o Noo
@@ -528,6 +584,16 @@ def _run_turn(
                 day_plan["meals"].remove(meal)
             unresolved_meal_names.append(meal["name"])
             continue
+        # "Apenas café com 120ml de leite" quer dizer 120ml NO TOTAL, mas o
+        # motor soma itens de mesmo nome: com o leite de 200ml planejado e a
+        # IA devolvendo "leite 120ml" só em `added`, o dia ficava com 320ml.
+        # Quando a pessoa diz "apenas/só/somente", um alimento planejado que
+        # ela cita de novo é SUBSTITUÍDO pelo que ela disse que comeu.
+        if _ONLY_WORD.search(text_norm_history):
+            for new_food in new_foods:
+                for planned in meal["foods"]:
+                    if planned["name"] == new_food["name"] and planned["name"] not in skipped_names:
+                        skipped_names.append(planned["name"])
         changes.append({
             "meal_id": meal["id"],
             "skipped_names": skipped_names,
@@ -598,6 +664,19 @@ def _run_turn(
             f"Cadastra {'eles' if foods_plural else 'ele'} em Meus Alimentos que aí sim eu aplico certinho."
         )
 
+    # A `reply` da IA narra "tirei o pão e o ovo" sem saber se o nome que ela
+    # usou casou com algum alimento do plano. Quando um nome de `skipped` não
+    # casou com nada, o item continua no dia, e dizer isso evita a tela
+    # contradizer o texto (achado: o Noo avisou que removeu itens do café que
+    # continuaram na lista).
+    if unmatched_skipped and not ambiguous_addition:
+        parts = [f"{', '.join(names)} ({meal_name})" for meal_name, names in unmatched_skipped]
+        reply += (
+            f"\n\nAtenção: não encontrei {'; '.join(parts)} no seu plano, então não mexi "
+            f"{'nesses itens' if sum(len(n) for _, n in unmatched_skipped) > 1 else 'nesse item'}. "
+            f"Me diga o nome como aparece na dieta que eu removo."
+        )
+
     # Mesmo raciocínio do aviso acima: a `reply` foi gerada pela IA achando
     # que ia incluir CADA ingrediente que ela mesma escolheu pra decompor um
     # prato (ex: "vou considerar frango, farinha, ovo e óleo" pra uma torta),
@@ -610,7 +689,7 @@ def _run_turn(
         plural = len(set(blocked_allergen_foods)) > 1
         reply += (
             f"\n\nUma coisa: não incluí {'esses itens' if plural else 'esse item'} ({names}) no ajuste "
-            f"porque {'batem' if plural else 'bate'} com uma alergia/restrição sua cadastrada."
+            f"porque {'batem' if plural else 'bate'} com uma alergia, intolerância ou aversão sua cadastrada."
         )
 
     # A `reply` da IA sai ANTES do motor rodar, então costuma prometer "mantive
@@ -619,6 +698,16 @@ def _run_turn(
     # pra compensar). Quando sobra lacuna de verdade, diz o número real em vez
     # de deixar a promessa da IA como a última palavra.
     if result is not None and not ambiguous_addition:
+        # Último recurso do ajuste de macros (diet_engine.tighten_macros): com
+        # todas as porções já no piso, tirou um alimento inteiro pra fechar a
+        # meta. A `reply` da IA não sabe disso, então conta aqui.
+        removed = (result or {}).get("removed_for_macros") or []
+        if removed:
+            items = "; ".join(f"{r['food']} ({r['meal']})" for r in removed)
+            reply += (
+                f"\n\nPra fechar calorias, proteína e gordura dentro da meta, também tirei: {items}. "
+                f"Se preferir outro ajuste, me diga."
+            )
         gap_note = _day_gap_note(result)
         if gap_note:
             reply += f"\n\n{gap_note}"

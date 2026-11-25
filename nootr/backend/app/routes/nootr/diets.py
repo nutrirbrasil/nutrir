@@ -180,7 +180,7 @@ def save_diet(body: DietIn, user: CurrentUser = CurrentUserDep):
     return diet
 
 
-def _is_unusable(match, allergies: list[str]) -> bool:
+def _is_unusable(match, allergies: list[str], disliked_ids: set[int] = frozenset()) -> bool:
     """
     True se o alimento casado não pode entrar numa dieta gerada: bate alguma
     alergia (pelo nome da TACO ou pelo nome de exibição curado, ver
@@ -190,6 +190,9 @@ def _is_unusable(match, allergies: list[str]) -> bool:
     """
     taco_id = getattr(match, "id", None) or getattr(match, "taco_id", None)
     if food_matcher.is_ingredient_only(taco_id):
+        return True
+    # Aversão ("Não gosto"): a IA não monta a dieta com o que a pessoa recusa.
+    if taco_id is not None and taco_id in disliked_ids:
         return True
     names = [getattr(match, "name", ""), getattr(match, "display_name", "")]
     return any(food_matcher.matches_allergen(n, allergies) for n in names if n)
@@ -241,6 +244,7 @@ def _resolve_ai_food(
     recurso), quem chama registra isso em `unmatched`.
     """
     allergies = prefs.get("allergies") or []
+    disliked_ids = food_matcher.disliked_taco_ids(prefs)
     label = quantity[:60] or None
     candidates = [raw_name]
     seen = {food_matcher.normalize(raw_name)}
@@ -251,14 +255,14 @@ def _resolve_ai_food(
         match = matches[0] if matches else None
 
         if match is not None:
-            if not _is_unusable(match, allergies):
+            if not _is_unusable(match, allergies, disliked_ids):
                 grams = parse_portion(quantity, food_hint=name) or 100.0
                 return FoodIn(taco_id=match.id, grams=grams, quantity_label=label)
         else:
             # Nunca descarta por falta de correspondência exata: find_food
             # sempre devolve o mais parecido que existir na base.
             fallback = food_matcher.find_food(name, preferred=preferred_ids, tie_resolver=tie_resolver)
-            if not _is_unusable(fallback, allergies):
+            if not _is_unusable(fallback, allergies, disliked_ids):
                 grams = parse_portion(quantity, food_hint=name) or fallback.grams or 100.0
                 if fallback.taco_id is not None:
                     return FoodIn(taco_id=fallback.taco_id, grams=grams, quantity_label=label)

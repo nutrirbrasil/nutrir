@@ -193,7 +193,7 @@ export function DishReviewModal({
       <div className="card w-full max-w-lg space-y-4">
         <div>
           <p className="label-caps">Prato {step + 1} de {dishes.length}</p>
-          <p className="mt-1 font-display text-2xl text-nootr-cream">{dish.name}</p>
+          <p className="mt-1 font-display text-2xl text-nootr-white">{dish.name}</p>
           <p className="text-xs text-nootr-muted">
             A IA identificou este prato composto e separou os ingredientes abaixo. Você deseja salvar como
             receita, alterar antes de salvar, ou destrinchar (manter os itens separados)?
@@ -222,7 +222,7 @@ export function DishReviewModal({
             <ul className="divide-y divide-nootr-line/40">
               {dish.foods.map((f, i) => (
                 <li key={i} className="px-1 py-3">
-                  <p className="text-sm text-nootr-cream">{f.name}</p>
+                  <p className="text-sm text-nootr-white">{f.name}</p>
                   <p className="text-xs text-nootr-faint">{f.quantity}{gramsSuffix(f.quantity, f.grams)} · {Math.round(f.calories)} kcal</p>
                 </li>
               ))}
@@ -241,7 +241,7 @@ export function DishReviewModal({
           </>
         )}
 
-        <button type="button" onClick={onCancel} className="w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft">
+        <button type="button" onClick={onCancel} className="w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft">
           Cancelar importação
         </button>
       </div>

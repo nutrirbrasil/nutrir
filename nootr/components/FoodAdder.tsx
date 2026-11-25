@@ -4,8 +4,9 @@ import { useEffect, useRef, useState } from "react";
 import { nootrApi } from "@/lib/api";
 import type { FoodInput, TacoFoodResult } from "@/lib/types";
 import { UNITS, toGrams, quantityLabel, parseQuantityLabel, formatQuantityWithGrams } from "@/lib/units";
-import { useIsMobile, hasBarcodeDetector } from "@/lib/device";
+import { useIsMobile, hasCamera } from "@/lib/device";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
+import { Icon } from "@/components/Icon";
 
 export interface AddedFood {
   taco_id: number | null; // null = alimento customizado (código de barras)
@@ -261,13 +262,13 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
 
   if (selected) {
     return (
-      <div className="rounded-xl bg-nootr-wine/40 p-4">
+      <div className="rounded-xl bg-nootr-ember/40 p-4">
         <div className="flex items-start justify-between gap-3">
-          <p className="text-sm font-medium text-nootr-cream">{selected.name}</p>
+          <p className="text-sm font-medium text-nootr-white">{selected.name}</p>
           <button
             type="button"
             onClick={() => setSelected(null)}
-            className="text-xs text-nootr-muted transition-colors hover:text-nootr-bordoSoft"
+            className="text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
           >
             trocar
           </button>
@@ -311,10 +312,13 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
             onClick={() => {
               setMode("barcode");
               setBarcodeError("");
+              setScanning(hasCamera());
             }}
-            className={`chip ${mode === "barcode" ? "chip-active" : ""}`}
+            aria-label="Escanear código de barras"
+            title="Escanear código de barras"
+            className={`chip px-3 ${mode === "barcode" ? "chip-active" : ""}`}
           >
-            📷 Escanear código de barras
+            <Icon name="barcode" size={20} />
           </button>
         )}
         <button
@@ -342,7 +346,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
             <ul className="absolute z-20 mt-2 max-h-64 w-full overflow-auto rounded-xl bg-nootr-card shadow-[0_16px_48px_rgba(0,0,0,0.6)]">
               {searching && <li className="px-4 py-3 text-sm text-nootr-faint">Buscando…</li>}
               {!searching && searchError && (
-                <li className="px-4 py-3 text-sm text-nootr-bordoSoft">
+                <li className="px-4 py-3 text-sm text-nootr-orangeSoft">
                   Não foi possível buscar agora. Tente de novo em instantes.
                 </li>
               )}
@@ -366,9 +370,9 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
                       setQuantity("100");
                       setOpen(false);
                     }}
-                    className="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-nootr-wine"
+                    className="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-nootr-ember"
                   >
-                    <span className="text-sm text-nootr-cream">
+                    <span className="text-sm text-nootr-white">
                       {food.name}
                       {food.custom_id && (
                         <span className="ml-1.5 text-xs text-nootr-faint">
@@ -392,19 +396,19 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
           <div>
             {barcodeLoading ? (
               <p className="text-sm text-nootr-muted">Buscando produto…</p>
-            ) : hasBarcodeDetector() ? (
-              <button type="button" onClick={() => setScanning(true)} className="btn-secondary w-full">
-                📷 Abrir câmera para escanear
+            ) : hasCamera() ? (
+              <button type="button" onClick={() => setScanning(true)} className="btn-secondary flex w-full items-center justify-center gap-2">
+                <Icon name="barcode" size={20} /> Abrir câmera
               </button>
             ) : (
-              <p className="text-sm text-nootr-bordoSoft">
-                Seu navegador não suporta leitura de código de barras (funciona no Chrome para Android).
+              <p className="text-sm text-nootr-orangeSoft">
+                Este navegador não dá acesso à câmera. Abra o Nootr pelo Safari (iPhone) ou Chrome (Android).
               </p>
             )}
           </div>
         )
       )}
-      {mode === "barcode" && barcodeError && <p className="mt-2 text-xs text-nootr-bordoSoft">{barcodeError}</p>}
+      {mode === "barcode" && barcodeError && <p className="mt-2 text-xs text-nootr-orangeSoft">{barcodeError}</p>}
 
       {mode === "new" && (
         <div className="space-y-2.5 rounded-xl bg-nootr-black p-3.5">
@@ -433,7 +437,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
               <input id="food-adder-new-fat" className="input-field" inputMode="decimal" value={newFat} onChange={(e) => setNewFat(e.target.value)} placeholder="0" />
             </div>
           </div>
-          {newError && <p className="text-xs text-nootr-bordoSoft">{newError}</p>}
+          {newError && <p className="text-xs text-nootr-orangeSoft">{newError}</p>}
           <button type="button" onClick={createNewFood} disabled={newSaving} className="btn-primary w-full">
             {newSaving ? "Salvando…" : "Salvar alimento"}
           </button>
@@ -486,7 +490,7 @@ export function AddedFoodList({
         <li key={`${food.taco_id ?? "c"}-${i}`} className="rounded-lg bg-nootr-black px-3.5 py-2.5">
           {editing === i && onEdit ? (
             <div className="flex flex-wrap items-end gap-2">
-              <p className="w-full text-sm text-nootr-cream">{food.name}</p>
+              <p className="w-full text-sm text-nootr-white">{food.name}</p>
               <div className="w-20">
                 <label className="label-caps" htmlFor="food-adder-edit-qty">Qtd.</label>
                 <input id="food-adder-edit-qty" className="input-field" inputMode="decimal" value={qty} onChange={(e) => setQty(e.target.value)} />
@@ -500,21 +504,21 @@ export function AddedFoodList({
                 </select>
               </div>
               <button type="button" onClick={() => saveEdit(i, food)} className="btn-primary px-3 py-1.5 text-xs">Salvar</button>
-              <button type="button" onClick={() => setEditing(null)} className="text-xs text-nootr-muted hover:text-nootr-cream">cancelar</button>
+              <button type="button" onClick={() => setEditing(null)} className="text-xs text-nootr-muted hover:text-nootr-white">cancelar</button>
             </div>
           ) : (
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
-                <p className="truncate text-sm text-nootr-cream">{food.name}</p>
+                <p className="truncate text-sm text-nootr-white">{food.name}</p>
                 <p className="text-xs text-nootr-faint">{food.quantity_label} · {Math.round(food.calories)} kcal</p>
               </div>
               <div className="flex shrink-0 gap-3 text-xs">
                 {onEdit && (
-                  <button type="button" onClick={() => startEdit(i, food)} className="text-nootr-muted transition-colors hover:text-nootr-bordoSoft">
+                  <button type="button" onClick={() => startEdit(i, food)} className="text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
                     editar
                   </button>
                 )}
-                <button type="button" onClick={() => onRemove(i)} className="text-nootr-muted transition-colors hover:text-nootr-bordoSoft">
+                <button type="button" onClick={() => onRemove(i)} className="text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
                   remover
                 </button>
               </div>

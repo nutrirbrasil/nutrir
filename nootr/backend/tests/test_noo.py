@@ -212,7 +212,7 @@ def test_topup_kicks_in_when_normal_rebalance_cant_close_the_gap(client, monkeyp
     assert any("batata doce" in f["name"].lower() for f in jantar["foods"])
 
 
-def _force_day_gap(monkeypatch, calories: float, protein: float):
+def _force_day_gap(monkeypatch, calories: float, protein: float, fat: float = 0.0):
     from backend.app.services import day_topup, diet_engine
 
     real = diet_engine.apply_changes
@@ -221,6 +221,7 @@ def _force_day_gap(monkeypatch, calories: float, protein: float):
         result = real(*args, **kwargs)
         result["remaining_calories"] = calories
         result["remaining_protein_g"] = protein
+        result["remaining_fat_g"] = fat
         return result
 
     monkeypatch.setattr(diet_engine, "apply_changes", wrapped)
@@ -245,8 +246,19 @@ def test_reply_admits_the_gap_when_day_still_closes_off_target(client, monkeypat
     assert "20g de proteína abaixo da meta" in reply
 
 
+def test_reply_admits_fat_gap_above_and_below_two_grams(client, monkeypatch):
+    _force_day_gap(monkeypatch, calories=0.0, protein=0.0, fat=8.0)
+    _skip_cafe_pao(monkeypatch)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "8g de gordura abaixo da meta" in reply
+    _force_day_gap(monkeypatch, calories=0.0, protein=-4.0, fat=-3.0)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "4g de proteína acima da meta" in reply
+    assert "3g de gordura acima da meta" in reply
+
+
 def test_reply_does_not_add_gap_note_when_day_closes_on_target(client, monkeypatch):
-    _force_day_gap(monkeypatch, calories=3.0, protein=2.0)
+    _force_day_gap(monkeypatch, calories=3.0, protein=2.0, fat=-2.0)
     _skip_cafe_pao(monkeypatch)
     reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
     assert "Só um aviso" not in reply
@@ -885,3 +897,158 @@ def test_protein_fallback_respects_allergies(client, day_plan, monkeypatch):
     day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
     added = [a.lower() for t in result.get("topup_applied", []) for a in t["additions"]]
     assert added and not any("frango" in a for a in added)
+
+
+def _ovo_total_after(client, monkeypatch, text: str) -> float:
+    # Este teste é sobre SOMAR ou SUBSTITUIR a porção, não sobre fechar macros:
+    # as metas de proteína/gordura da fixture não batem com a dieta dela, e o
+    # ajuste extra do dia (tolerância de 2g, alimento de reforço) reescalaria o
+    # ovo pra tentar fechá-las.
+    from backend.app.services import day_topup
+    monkeypatch.setattr(day_topup, "try_day_topup", lambda *a, **k: None)
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Anotei.",
+        "changes": [{"meal": "Café da manhã", "skipped": ["Pão de forma integral"],
+                     "added": [{"name": "ovo", "quantity": "60g"}]}],
+        "already_eaten": [],
+    })
+    day = client.post("/nootr/noo", json={"text": text}).json()["day"]
+    cafe = next(m for m in day["meals"] if m["id"] == "m1")
+    ovos = [f for f in cafe["foods"] if f["name"].startswith("Ovo") and f["kind"] != "removed"]
+    assert len(ovos) == 1
+    return ovos[0]["grams"]
+
+
+def test_only_word_replaces_the_planned_portion_instead_of_summing(client, monkeypatch):
+    # Achado ao vivo: "apenas café com 120ml de leite" virou 320ml (200ml
+    # planejados + 120ml), porque a IA devolvia o leite só em `added`.
+    assert _ovo_total_after(client, monkeypatch, "não comi o pão, apenas 60g de ovo no café") == 60.0
+
+
+def test_without_only_word_the_added_portion_still_sums(client, monkeypatch):
+    # "comi mais um ovo" continua somando ao que já estava planejado.
+    assert _ovo_total_after(client, monkeypatch, "não comi o pão, comi mais 60g de ovo no café") == 160.0
+
+
+def _cafe(resp):
+    return next(m for m in resp.json()["day"]["meals"] if m["id"] == "m1")
+
+
+def test_skipped_name_echoing_the_table_quantity_still_removes_the_food(client, monkeypatch, day_plan):
+    # Achado: o Noo disse que tirou pão, ovo e whey do café, mas os itens
+    # continuaram. A IA devolveu o nome junto da quantidade da tabela
+    # ("Pão de forma integral (2 fatias (50g))"), que não era igual ao do plano.
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o pão e o ovo do café.",
+        "changes": [{
+            "meal": "Café da manhã",
+            "skipped": ["Pão de forma integral (1 unidade (50g))", "Ovo de galinha (100g)"],
+            "added": [],
+        }],
+        "already_eaten": [],
+    })
+    resp = client.post("/nootr/noo", json={"text": "não comi as outras coisas do café da manhã"})
+    foods = _cafe(resp)["foods"]
+    assert {f["name"]: f["kind"] for f in foods if f.get("kind")} == {
+        "Pão de forma integral": "removed", "Ovo de galinha": "removed",
+    }
+    assert "Atenção" not in resp.json()["reply"]
+
+
+def test_skipped_short_name_matches_the_single_food_it_names(client, monkeypatch, day_plan):
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o ovo.",
+        "changes": [{"meal": "Café da manhã", "skipped": ["ovo"], "added": []}],
+        "already_eaten": [],
+    })
+    resp = client.post("/nootr/noo", json={"text": "não comi o ovo"})
+    ovo = next(f for f in _cafe(resp)["foods"] if f["name"] == "Ovo de galinha")
+    assert ovo["kind"] == "removed"
+
+
+def test_ambiguous_skipped_name_removes_nothing_and_says_so(client, monkeypatch, day_plan):
+    # Dois pães no mesmo café: "pão" sozinho não diz qual, então não chuta.
+    cafe = next(m for m in day_plan["meals"] if m["id"] == "m1")
+    cafe["foods"].append({**cafe["foods"][0], "name": "Pão francês"})
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o pão do café.",
+        "changes": [{"meal": "Café da manhã", "skipped": ["pão"], "added": []}],
+        "already_eaten": [],
+    })
+    resp = client.post("/nootr/noo", json={"text": "não comi o pão"})
+    assert not any(f.get("kind") == "removed" for f in _cafe(resp)["foods"])
+    assert "não encontrei pão (Café da manhã)" in resp.json()["reply"]
+
+
+def test_unknown_skipped_name_is_reported_instead_of_claiming_removal(client, monkeypatch, day_plan):
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o presunto do café.",
+        "changes": [{"meal": "Café da manhã", "skipped": ["presunto"], "added": []}],
+        "already_eaten": [],
+    })
+    resp = client.post("/nootr/noo", json={"text": "não comi o presunto"})
+    assert not any(f.get("kind") == "removed" for f in _cafe(resp)["foods"])
+    assert "não encontrei presunto (Café da manhã)" in resp.json()["reply"]
+
+
+def test_reply_tells_which_food_was_removed_to_close_the_macros(client, monkeypatch):
+    from backend.app.services import day_topup
+
+    def fake_topup(result, user, original_meals=None):
+        result["removed_for_macros"] = [{"meal": "Jantar", "food": "Ovo de galinha"}]
+
+    monkeypatch.setattr(day_topup, "try_day_topup", fake_topup)
+    _skip_cafe_pao(monkeypatch)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "também tirei: Ovo de galinha (Jantar)" in reply
+
+
+def test_item_quantity_naming_the_food_uses_its_real_unit_weight(client, monkeypatch, day_plan):
+    # "1 bombom Ouro Branco" virava 150g/795 kcal (porção de referência) em vez
+    # de 20g, porque a quantidade tinha o nome do alimento no lugar da unidade.
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Anotei o bombom.",
+        "changes": [{"meal": "Café da manhã", "skipped": [], "added": [{"name": "bombom ouro branco", "quantity": "1 bombom"}]}],
+        "already_eaten": [],
+    })
+    resp = client.post("/nootr/noo", json={"text": "comi um bombom ouro branco além do café"})
+    cafe = next(m for m in resp.json()["day"]["meals"] if m["id"] == "m1")
+    bombom = next(f for f in cafe["foods"] if "Bombom" in f["name"])
+    assert bombom["grams"] == 20
+    assert round(bombom["calories"]) == 106
+
+
+_BANANA = "Banana, prata, crua"
+
+
+def _ai_adds_banana_to_jantar(monkeypatch):
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Coloquei uma banana.",
+        "changes": [{"meal": "Jantar", "skipped": [], "added": [{"name": "banana prata", "quantity": "1 unidade"}]}],
+        "already_eaten": [],
+    })
+
+
+def test_disliked_food_is_not_added_when_the_ai_picks_it_on_its_own(client, monkeypatch):
+    # "Aversão / Não gosto" (por id da TACO): a IA não escolhe, e a resposta avisa.
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {
+        "allergies": [], "dislikes": [_BANANA], "likes": [], "pantry": [], "notes": "",
+    })
+    _ai_adds_banana_to_jantar(monkeypatch)
+    resp = client.post("/nootr/noo", json={"text": "quero algo doce no jantar"})
+    assert resp.status_code == 200
+    jantar = next(m for m in resp.json()["day"]["meals"] if m["id"] == "m3")
+    assert not any("anana" in f["name"] for f in jantar["foods"])
+    assert "aversão" in resp.json()["reply"]
+
+
+def test_disliked_food_is_added_when_the_person_asked_for_it(client, monkeypatch):
+    # Mesma regra da alergia: se a PESSOA citou o alimento, vale.
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {
+        "allergies": [], "dislikes": [_BANANA], "likes": [], "pantry": [], "notes": "",
+    })
+    _ai_adds_banana_to_jantar(monkeypatch)
+    resp = client.post("/nootr/noo", json={"text": "vou comer uma banana prata no jantar"})
+    assert resp.status_code == 200
+    jantar = next(m for m in resp.json()["day"]["meals"] if m["id"] == "m3")
+    assert any("anana" in f["name"] for f in jantar["foods"])

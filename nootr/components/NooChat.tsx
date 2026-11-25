@@ -79,14 +79,14 @@ function DayView({ day }: { day: NooDayView }) {
   const deltaKcal = day.macros_after.calories - day.macros_before.calories;
 
   return (
-    <div className="mt-3 space-y-3 border-t border-nootr-bordo/20 pt-3">
+    <div className="mt-3 space-y-3 border-t border-nootr-orange/20 pt-3">
       {/* Totais do dia */}
       <div className="rounded-lg bg-nootr-black/40 px-3 py-2.5">
         <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Dia</p>
         <p className="mt-0.5 flex flex-wrap items-baseline gap-x-2 text-sm">
           <span className="tabular-nums text-nootr-muted">{Math.round(day.macros_before.calories)}</span>
           <span className="text-nootr-faint">→</span>
-          <span className="font-semibold tabular-nums text-nootr-cream">
+          <span className="font-semibold tabular-nums text-nootr-white">
             {Math.round(day.macros_after.calories)} kcal
           </span>
           {Math.abs(deltaKcal) >= 1 && (
@@ -130,7 +130,7 @@ function DayView({ day }: { day: NooDayView }) {
                   >
                     {style?.arrow ?? "·"}
                   </span>
-                  <span className={style?.name || "text-nootr-cream"}>{food.name}</span>
+                  <span className={style?.name || "text-nootr-white"}>{food.name}</span>
                   <span className="shrink-0 tabular-nums text-nootr-faint">{Math.round(food.calories)} kcal</span>
                   <span className="ml-auto shrink-0 tabular-nums text-nootr-faint">
                     {food.previous_quantity && (
@@ -530,10 +530,10 @@ export function NooChat({
       <header className="flex items-center gap-3 border-b border-nootr-line px-5 py-3.5">
         <Image src="/noo-icon.png" alt="Noo" width={36} height={36} className="shrink-0" />
         <div className="min-w-0 flex-1">
-          <p className="text-sm font-semibold text-nootr-cream">
+          <p className="text-sm font-semibold text-nootr-white">
             Noo
             {plan === "pro" && (
-              <span className="ml-2 rounded-full bg-nootr-wine/40 px-1.5 py-px text-[9px] font-bold uppercase tracking-caps text-nootr-bordoSoft">
+              <span className="ml-2 rounded-full bg-nootr-ember/40 px-1.5 py-px text-[9px] font-bold uppercase tracking-caps text-nootr-orangeSoft">
                 Pro
               </span>
             )}
@@ -549,7 +549,7 @@ export function NooChat({
             onClick={() => setConfirmingReset(true)}
             disabled={resetting}
             title="Reiniciar Noo"
-            className="shrink-0 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft disabled:opacity-50"
+            className="shrink-0 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft disabled:opacity-50"
           >
             {resetting ? "…" : "Reiniciar Noo"}
           </button>
@@ -557,8 +557,8 @@ export function NooChat({
       </header>
 
       {confirmingReset && (
-        <div className="border-b border-nootr-bordo/30 bg-nootr-wine/25 px-5 py-3">
-          <p className="text-sm text-nootr-cream">Tem certeza?</p>
+        <div className="border-b border-nootr-orange/30 bg-nootr-ember/25 px-5 py-3">
+          <p className="text-sm text-nootr-white">Tem certeza?</p>
           <p className="mt-1 text-xs text-nootr-muted">
             Isso limpa esta conversa e desfaz TODAS as alterações de hoje, a dieta volta pro estado
             original (como você montou, sem os ajustes do Noo nem das funções manuais).
@@ -596,7 +596,7 @@ export function NooChat({
             <div className="rise-in flex items-end gap-2">
               <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
-                <p className="text-sm leading-relaxed text-nootr-cream">
+                <p className="text-sm leading-relaxed text-nootr-white">
                   Oi, eu sou Noo, estou aqui para ajudar você com os problemas na dieta.
                 </p>
               </div>
@@ -609,7 +609,7 @@ export function NooChat({
             <div className="rise-in flex items-end gap-2">
               <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
-                <p className="text-sm leading-relaxed text-nootr-cream">
+                <p className="text-sm leading-relaxed text-nootr-white">
                   Antes de mais nada, me conte quais refeições você já fez hoje.
                 </p>
                 {alreadyEatenIds === null ? (
@@ -621,15 +621,15 @@ export function NooChat({
                           return (
                             <label
                               key={m.id}
-                              className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-nootr-wine/20 px-3 py-2 text-sm"
+                              className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-nootr-ember/20 px-3 py-2 text-sm"
                             >
                               <input
                                 type="checkbox"
                                 checked={checked}
                                 onChange={() => toggleChecklistMeal(m.id)}
-                                className="h-4 w-4 accent-nootr-bordo"
+                                className="h-4 w-4 accent-nootr-orange"
                               />
-                              <span className="text-nootr-cream">{m.name}</span>
+                              <span className="text-nootr-white">{m.name}</span>
                               <span className="ml-auto shrink-0 text-xs text-nootr-faint">{m.time}</span>
                             </label>
                           );
@@ -665,7 +665,7 @@ export function NooChat({
               <div className="flex items-end gap-2">
                 <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
                 <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
-                  <p className="text-sm leading-relaxed text-nootr-cream">
+                  <p className="text-sm leading-relaxed text-nootr-white">
                     Perfeito, agora me conta o que aconteceu. Comeu algo fora do plano? Vai comer algo
                     diferente na janta? Acabou algum ingrediente?
                   </p>
@@ -688,7 +688,7 @@ export function NooChat({
         {messages.map((m) =>
           m.role === "user" ? (
             <div key={m.id} className="flex items-end justify-end gap-2">
-              <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-bordo/90 px-3.5 py-2">
+              <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-orange/90 px-3.5 py-2">
                 {m.audio && (
                   // Áudio que a pessoa mandou: dá pra reouvir o que ela falou
                   // e conferir contra a transcrição logo abaixo.
@@ -700,9 +700,9 @@ export function NooChat({
                     className="mb-1.5 h-9 w-56 max-w-full"
                   />
                 )}
-                <p className="text-sm text-nootr-cream">{m.text}</p>
+                <p className="text-sm text-nootr-white">{m.text}</p>
               </div>
-              <span className="mb-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-nootr-wine/40 text-nootr-bordoSoft">
+              <span className="mb-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-nootr-ember/40 text-nootr-orangeSoft">
                 <Icon name="user" size={14} />
               </span>
             </div>
@@ -710,7 +710,7 @@ export function NooChat({
             <div key={m.id} className="flex items-end gap-2">
               <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
-                <p className="text-sm leading-relaxed text-nootr-cream">{m.text}</p>
+                <p className="text-sm leading-relaxed text-nootr-white">{m.text}</p>
                 {isDayView(m.changes) && <DayView day={m.changes} />}
               </div>
             </div>
@@ -735,15 +735,15 @@ export function NooChat({
       </div>
 
       <footer className="border-t border-nootr-line px-5 py-3.5">
-        {error && <p className="mb-2 text-xs text-nootr-bordoSoft">{error}</p>}
+        {error && <p className="mb-2 text-xs text-nootr-orangeSoft">{error}</p>}
 
         {needsChecklist ? (
           <p className="py-1 text-center text-xs text-nootr-faint">
             Responda o checklist acima pra começar a conversa.
           </p>
         ) : outOfMessages ? (
-          <div className="rounded-lg bg-nootr-wine/25 px-3.5 py-3 text-center">
-            <p className="text-sm text-nootr-cream">Você usou suas mensagens de hoje.</p>
+          <div className="rounded-lg bg-nootr-ember/25 px-3.5 py-3 text-center">
+            <p className="text-sm text-nootr-white">Você usou suas mensagens de hoje.</p>
             <p className="mt-1 text-xs text-nootr-muted">
               O limite renova amanhã, ou reinicie o Noo pra ganhar mais uma (só rende bônus algumas
               vezes por dia).
@@ -751,7 +751,7 @@ export function NooChat({
             {plan !== "pro" && (
               <p className="mt-1 text-xs text-nootr-muted">
                 No Pro são 20 por dia (+5 reiniciando), com um modelo de IA mais avançado.{" "}
-                <Link href="/plano" className="text-nootr-bordoSoft underline-offset-4 hover:underline">
+                <Link href="/plano" className="text-nootr-orangeSoft underline-offset-4 hover:underline">
                   Conhecer o Pro
                 </Link>
               </p>
@@ -764,13 +764,13 @@ export function NooChat({
               onClick={cancelRecording}
               aria-label="Cancelar gravação"
               title="Cancelar gravação"
-              className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-bordo/50 hover:text-nootr-bordoSoft"
+              className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-orange/50 hover:text-nootr-orangeSoft"
             >
               <Icon name="trash" size={18} />
             </button>
             <div className="input-field flex flex-1 items-center gap-2.5">
-              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-nootr-bordo" />
-              <span className="text-sm text-nootr-cream">Gravando áudio…</span>
+              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-nootr-orange" />
+              <span className="text-sm text-nootr-white">Gravando áudio…</span>
               <span className="num ml-auto text-sm text-nootr-faint">{formatRecordingTime(recordingSeconds)}</span>
             </div>
             <button
@@ -778,7 +778,7 @@ export function NooChat({
               onClick={stopRecording}
               aria-label="Parar gravação e enviar"
               title="Parar e enviar"
-              className="shrink-0 rounded-lg bg-nootr-bordo px-3 py-2.5 text-nootr-cream transition-colors hover:bg-nootr-bordoDeep"
+              className="shrink-0 rounded-lg bg-nootr-orange px-3 py-2.5 text-nootr-white transition-colors hover:bg-nootr-orangeDeep"
             >
               <Icon name="mic" size={18} />
             </button>
@@ -814,7 +814,7 @@ export function NooChat({
                 disabled={sending}
                 aria-label="Gravar áudio para o Noo"
                 title="Falar em vez de digitar"
-                className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-bordo/50 hover:text-nootr-bordoSoft disabled:opacity-50"
+                className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-orange/50 hover:text-nootr-orangeSoft disabled:opacity-50"
               >
                 <Icon name="mic" size={18} />
               </button>
@@ -829,7 +829,7 @@ export function NooChat({
           <p className="mt-2 text-center text-[11px] text-nootr-faint">
             O Noo do Pro tem 20 mensagens por dia (+5 reiniciando), aceita áudio e usa um modelo de IA
             mais avançado.{" "}
-            <Link href="/plano" className="underline-offset-4 hover:text-nootr-bordoSoft hover:underline">
+            <Link href="/plano" className="underline-offset-4 hover:text-nootr-orangeSoft hover:underline">
               Saiba mais
             </Link>
           </p>

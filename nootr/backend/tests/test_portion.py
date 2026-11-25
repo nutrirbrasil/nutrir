@@ -167,3 +167,29 @@ def test_rescale_quantity_unrecognized_falls_back_to_grams():
     grams, label = rescale_quantity("uma pitada", 53.0)
     assert grams == 55.0
     assert label == "55g"
+
+
+def test_hamburger_bun_unit_is_not_the_patty_weight():
+    # 1 unidade de pão de hambúrguer pesa ~60g, não os 90g do disco de carne.
+    assert parse_portion("1 unidade", "pão de hambúrguer") == 60
+    assert parse_portion("1 unidade", "hambúrguer") == 90
+
+
+def test_homemade_burger_unit_is_the_whole_300g_sandwich():
+    assert parse_portion("1 unidade", "hambúrguer caseiro (carne)") == 300
+
+
+def test_food_name_works_as_the_unit_of_a_quantity():
+    # Achado ao vivo: "1 bombom Ouro Branco" não era reconhecido e virava a
+    # porção de referência (150g, 795 kcal), a unidade real é 20g.
+    assert parse_portion("1 bombom", "bombom ouro branco") == 20
+    assert parse_portion("2 bombons", "Bombom Ouro Branco") == 40
+    assert parse_portion("um bombom", "bombom") == 20
+    assert parse_portion("3 bombons de ouro branco", "bombom ouro branco") == 60
+    assert parse_portion("3 ovos", "ovo") == 150
+    assert parse_portion("2 pastéis", "pastel") == 100
+
+
+def test_food_name_unit_never_invents_a_weight_for_unknown_foods():
+    assert parse_portion("2 xyzs", "xyz") is None
+    assert parse_portion("1 bombom", "arroz") is None

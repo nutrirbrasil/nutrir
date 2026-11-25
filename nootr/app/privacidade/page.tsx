@@ -8,8 +8,8 @@ export const metadata: Metadata = {
 export default function PrivacidadePage() {
   return (
     <article className="mx-auto max-w-2xl">
-      <div className="divider-bordo mb-4" />
-      <h1 className="font-display text-4xl text-nootr-cream">Política de privacidade</h1>
+      <div className="divider-orange mb-4" />
+      <h1 className="font-display text-4xl text-nootr-white">Política de privacidade</h1>
       <p className="mt-2 text-xs uppercase tracking-caps text-nootr-faint">
         Última atualização: julho de 2026
       </p>
@@ -51,7 +51,7 @@ export default function PrivacidadePage() {
           Nos termos da Lei Geral de Proteção de Dados (Lei nº 13.709/2018), você pode solicitar a
           qualquer momento: acesso aos seus dados, correção, portabilidade ou exclusão definitiva
           da conta e de todos os registros associados. Basta escrever para{" "}
-          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-bordoSoft hover:underline">
+          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-orangeSoft hover:underline">
             contatonutrirbrasil@gmail.com
           </a>
           . A exclusão da conta remove dietas, planos diários e histórico de substituições.
@@ -72,11 +72,11 @@ export default function PrivacidadePage() {
         <h2>8. Alterações e contato</h2>
         <p>
           Se esta política mudar de forma relevante, avisaremos no aplicativo. Dúvidas:{" "}
-          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-bordoSoft hover:underline">
+          <a href="mailto:contatonutrirbrasil@gmail.com" className="text-nootr-orangeSoft hover:underline">
             contatonutrirbrasil@gmail.com
           </a>
           . Veja também os{" "}
-          <Link href="/termos" className="text-nootr-bordoSoft hover:underline">
+          <Link href="/termos" className="text-nootr-orangeSoft hover:underline">
             Termos de uso
           </Link>
           .

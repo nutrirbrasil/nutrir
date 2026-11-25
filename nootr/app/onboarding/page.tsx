@@ -4,13 +4,13 @@ import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RequireAuth } from "@/components/RequireAuth";
 import { PlanCard } from "@/components/PlanCard";
-import { TagListInput } from "@/components/TagListInput";
+import { AllergyPicker } from "@/components/AllergyPicker";
 import { TacoTagListInput } from "@/components/TacoTagListInput";
 import {
   CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorPayload, type CalorieCalculatorState,
 } from "@/components/CalorieCalculator";
 import { nootrApi } from "@/lib/api";
-import { COUNTRY_OPTIONS } from "@/lib/countries";
+import { CountryOptions } from "@/components/CountryOptions";
 import {
   PRO_SOON, BASIC_FEATURES, PRO_FEATURES, PRO_BONUS, PRO_ANNUAL_BILLING_NOTE, formatPlanPrice,
   type BillingCycle,
@@ -178,7 +178,7 @@ function OnboardingContent({ token }: { token: string }) {
   if (checkingResume) {
     return (
       <div className="mx-auto max-w-lg py-10">
-        <div className="divider-bordo mb-6" />
+        <div className="divider-orange mb-6" />
         <p className="text-sm text-nootr-muted">Carregando…</p>
       </div>
     );
@@ -186,11 +186,11 @@ function OnboardingContent({ token }: { token: string }) {
 
   return (
     <div className="mx-auto max-w-lg py-10">
-      <div className="divider-bordo mb-6" />
+      <div className="divider-orange mb-6" />
 
       {step === "country" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Antes de começar</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Antes de começar</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             Algumas informações rápidas pra deixar sua dieta do seu jeito.
           </p>
@@ -206,11 +206,7 @@ function OnboardingContent({ token }: { token: string }) {
           <div className="mt-4">
             <label className="label-caps">País</label>
             <select className="input-field" value={country} onChange={(e) => setCountry(e.target.value)}>
-              {COUNTRY_OPTIONS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
+              <CountryOptions />
             </select>
           </div>
           <button type="button" onClick={() => setStep("plan")} className="btn-primary mt-8 w-full py-3">
@@ -221,7 +217,7 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "plan" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Escolha seu plano</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Escolha seu plano</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             Você pode trocar de plano a qualquer momento em Perfil.
           </p>
@@ -273,7 +269,7 @@ function OnboardingContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setStep("country")}
-            className="mt-6 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+            className="mt-6 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
           >
             ← voltar
           </button>
@@ -282,15 +278,15 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "allergies" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Você tem alguma alergia alimentar?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Você tem alguma alergia alimentar?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             A gente nunca sugere esses alimentos em nenhuma substituição. Se não tiver nenhuma, é só
             continuar.
           </p>
           <div className="mt-6">
-            <TagListInput
-              label="Alergias"
-              hint="Ex: lactose, amendoim, camarão, glúten..."
+            <AllergyPicker
+              label="Alergias | Intolerâncias"
+              hint="Marque o que você tem."
               value={allergies}
               onChange={setAllergies}
             />
@@ -301,7 +297,7 @@ function OnboardingContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setStep("plan")}
-            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
           >
             ← voltar
           </button>
@@ -310,7 +306,7 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "medical" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Tem alguma condição médica?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Tem alguma condição médica?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             Ex: diabetes, hipertensão, algum transtorno alimentar. Isso ajuda o Nootr a levar em conta
             nas sugestões. Pode deixar em branco se não for o seu caso.
@@ -330,7 +326,7 @@ function OnboardingContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setStep("allergies")}
-            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
           >
             ← voltar
           </button>
@@ -339,7 +335,7 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "preferences" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">O que você gosta ou costuma ter em casa?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">O que você gosta ou costuma ter em casa?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             O Nootr prioriza esses alimentos nas substituições, sempre que fizerem sentido. Escolha pelo
             menos 10 alimentos, sendo ao menos 3 fontes de proteína (ex: frango, ovo, feijão), 3 de
@@ -355,7 +351,7 @@ function OnboardingContent({ token }: { token: string }) {
             />
           </div>
 
-          {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
+          {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
           <button
             type="button"
@@ -369,7 +365,7 @@ function OnboardingContent({ token }: { token: string }) {
             <button
               type="button"
               onClick={() => setStep("medical")}
-              className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+              className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
             >
               ← voltar
             </button>
@@ -379,7 +375,7 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "calories" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Qual sua meta calórica?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Qual sua meta calórica?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             Defina manualmente ou deixe o Nootr calcular a partir dos seus dados. Isso já deixa seu
             perfil pronto pra gerar uma dieta completa assim que você entrar.
@@ -394,7 +390,7 @@ function OnboardingContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setStep("preferences")}
-            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
           >
             ← voltar
           </button>
@@ -403,7 +399,7 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "meals" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">Quantas refeições você costuma fazer?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Quantas refeições você costuma fazer?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
             Usamos isso pra montar sua dieta pronta (Pro) no formato que você já está acostumado.
             Menos de 4? Vamos usar 4 mesmo assim, pra manter as refeições balanceadas.
@@ -424,7 +420,7 @@ function OnboardingContent({ token }: { token: string }) {
           <div className="mt-6 space-y-3">
             {MEAL_NAME_TEMPLATES[mealCount].map((meal, i) => (
               <div key={meal.name} className="flex items-center gap-3">
-                <label className="w-40 shrink-0 text-sm text-nootr-cream">{meal.name}</label>
+                <label className="w-40 shrink-0 text-sm text-nootr-white">{meal.name}</label>
                 <input
                   type="time"
                   className="input-field"
@@ -435,7 +431,7 @@ function OnboardingContent({ token }: { token: string }) {
             ))}
           </div>
 
-          {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
+          {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
           <button type="button" onClick={finish} disabled={saving} className="btn-primary mt-8 w-full py-3 disabled:opacity-60">
             {saving ? "Salvando…" : "Concluir"}
@@ -443,7 +439,7 @@ function OnboardingContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setStep("calories")}
-            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
           >
             ← voltar
           </button>

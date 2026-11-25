@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { Icon, type IconName } from "@/components/Icon";
 
 /**
- * Cabeçalho padrão de página: filete bordô, selo de ícone, título display e
+ * Cabeçalho padrão de página: filete laranja, selo de ícone, título display e
  * subtítulo, com entrada suave (rise-in). Um slot opcional à direita pra ações
  * (ex: seletor de país no Perfil). Mantém todas as telas visualmente coerentes.
  */
@@ -19,7 +19,7 @@ export function PageHeader({
 }) {
   return (
     <div className="rise-in">
-      <div className="divider-bordo mb-4" />
+      <div className="divider-orange mb-4" />
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div className="flex items-start gap-3 sm:gap-4">
           {icon && (
@@ -29,7 +29,7 @@ export function PageHeader({
             </span>
           )}
           <div>
-            <h1 className="font-display text-2xl text-nootr-cream sm:text-4xl">{title}</h1>
+            <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">{title}</h1>
             {subtitle && <p className="mt-1.5 text-xs text-nootr-muted sm:mt-2 sm:text-sm">{subtitle}</p>}
           </div>
         </div>

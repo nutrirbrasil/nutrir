@@ -19,14 +19,14 @@ const ADMIN_PAGES = [
 function AdminContent() {
   return (
     <div className="mx-auto max-w-2xl">
-      <div className="divider-bordo mb-4" />
-      <h1 className="font-display text-4xl text-nootr-cream">Admin</h1>
+      <div className="divider-orange mb-4" />
+      <h1 className="font-display text-4xl text-nootr-white">Admin</h1>
       <p className="mt-2 text-sm text-nootr-muted">Páginas de gerenciamento do Nootr.</p>
 
       <div className="mt-8 space-y-3">
         {ADMIN_PAGES.map((page) => (
           <Link key={page.href} href={page.href} className="card card-hover block">
-            <p className="font-display text-xl text-nootr-cream">{page.label}</p>
+            <p className="font-display text-xl text-nootr-white">{page.label}</p>
             <p className="mt-1 text-sm text-nootr-muted">{page.description}</p>
           </Link>
         ))}

@@ -1,3 +1,4 @@
+import pytest
 from backend.app.data.taco import load_taco_foods
 from backend.app.services import food_matcher as fm
 
@@ -393,3 +394,196 @@ def test_pantry_gap_can_be_short_only_on_total():
     # independentemente das categorias já estarem completas.
     gap = fm.pantry_gap(_FULL_PANTRY[:9])
     assert gap == {"total": 1}
+
+
+def test_hamburger_bun_is_the_bun_not_the_whole_sandwich():
+    # Achado ao vivo: "pão de hambúrguer" (ingrediente de um hambúrguer caseiro)
+    # casava com o sanduíche pronto de _COMMON_FOODS (270 kcal) e somava ao
+    # disco de carne que a pessoa já tinha dito.
+    for query in ("pão de hambúrguer", "1 pão de hambúrguer", "2 pães de hambúrguer", "pao de hamburguer brioche"):
+        match = fm.find_food(query)
+        assert match.name == "Pão de hambúrguer", query
+        assert match.source == "taco"
+
+
+def test_chicken_and_turkey_burger_use_their_own_entries():
+    assert "frango" in fm.find_food("hambúrguer de frango").name.lower()
+    assert "peru" in fm.find_food("hambúrguer de peru").name.lower()
+
+
+def test_plain_hamburger_still_means_the_ready_sandwich():
+    assert fm.find_food("comi um hamburguer").name == "Hamburguer"
+
+
+def test_plural_paes_resolves_to_the_right_bread():
+    # "paes" não singularizava pra "pao", e "3 pães de queijo" caía em queijo.
+    assert fm.find_food("3 pães de queijo").name == "Pao de queijo"
+
+
+def _plural_phrase(key: str) -> str:
+    def word(w: str) -> str:
+        if w in ("de", "da", "do", "com", "e", "x", "a", "o", "sem"):
+            return w
+        if w == "pao":
+            return "paes"
+        if w.endswith("ao"):
+            return w[:-2] + "oes"
+        if w.endswith(("r", "z")):
+            return w + "es"
+        if w.endswith("m"):
+            return w[:-1] + "ns"
+        if w.endswith("l"):
+            return w[:-1] + "is"
+        return w if w.endswith("s") else w + "s"
+
+    return " ".join(word(w) for w in key.split())
+
+
+def test_every_common_food_resolves_the_same_in_the_plural():
+    # Os plurais têm que cair no MESMO alimento do singular, nunca em outro
+    # (achado: "2 pães franceses" caía em "Pão caseiro", "3 pães de queijo" em
+    # queijo mussarela).
+    for key in fm._COMMON_FOODS:
+        single = fm.find_food(key)
+        plural = fm.find_food(f"2 {_plural_phrase(key)}")
+        assert (plural.name, plural.source) == (single.name, single.source), key
+
+
+@pytest.mark.parametrize("query,expected", [
+    ("2 pães franceses", "Pao frances"),
+    ("3 pães de queijo", "Pao de queijo"),
+    ("2 pães de forma", "Pão de forma"),
+    ("2 pastéis", "Pastel"),
+    ("2 hambúrgueres caseiros", "Hambúrguer caseiro (carne)"),
+])
+def test_plural_examples(query, expected):
+    assert fm.find_food(query).name == expected
+
+
+def test_homemade_burger_items_follow_the_standard_recipe():
+    # Receita padrão (300g): pão de hambúrguer 60g, 120g de patinho cru ou peito
+    # de frango cru, 15g ketchup, 15g mostarda, 20g cebola, 20g tomate, 30g
+    # alface e 1 fatia (20g) de mussarela. Valores por 100g, ver taco_extra.csv.
+    beef = fm.find_food("hambúrguer caseiro")
+    chicken = fm.find_food("hambúrguer caseiro de frango")
+    assert (beef.name, chicken.name) == ("Hambúrguer caseiro (carne)", "Hambúrguer caseiro (frango)")
+    assert beef.source == chicken.source == "taco"
+    taco = {f.id: f for f in load_taco_foods()}
+    beef_row, chicken_row = taco[9559], taco[9560]
+    assert round(beef_row.kcal * 3) == 458 and round(chicken_row.kcal * 3) == 441
+    assert round(beef_row.protein_g * 3) == 37 and round(beef_row.fat_g * 3) == 15
+
+
+def test_homemade_burger_blocks_gluten_and_lactose_but_not_egg():
+    for name in ("Hambúrguer caseiro (carne)", "Hambúrguer caseiro (frango)"):
+        assert fm.matches_allergen(name, ["glúten"])
+        assert fm.matches_allergen(name, ["lactose"])
+        assert not fm.matches_allergen(name, ["ovo"])
+
+
+# ---- seletor pronto de alergias/intolerâncias do Perfil ----
+
+def test_dairy_key_blocks_every_dairy_product_including_zero_lactose():
+    # "Laticínios" é todo derivado do leite, até o "zero lactose" (a chave
+    # "Lactose" libera esses, "Laticínios" não).
+    for name in ("Leite zero lactose", "Queijo mussarela sem lactose", "Iogurte natural zero lactose",
+                 "Queijo, mozarela", "Manteiga", "Cream cheese", "Yakult", "Whey protein"):
+        assert fm.matches_allergen(name, ["Laticínios"]), name
+    assert not fm.matches_allergen("Leite zero lactose", ["Lactose"])
+    assert fm.matches_allergen("Queijo, mozarela", ["Lactose"])
+
+
+def test_dairy_key_does_not_block_plant_milks():
+    for name in ("Leite de coco", "Leite de amêndoas", "Leite de aveia", "Bebida de soja sem açúcar"):
+        assert not fm.matches_allergen(name, ["Laticínios"]), name
+
+
+def test_fish_and_shellfish_are_separate_choices():
+    fish = ["Salmão grelhado", "Atum", "Corvina do mar, crua", "Cação, posta, cozida", "Pintado, grelhado", "Lambari"]
+    shellfish = ["Camarão cozido", "Lula", "Ostra (crua)", "Caranguejo, cozido", "Mexilhão (cru)"]
+    for name in fish:
+        assert fm.matches_allergen(name, ["Peixes"]), name
+        assert not fm.matches_allergen(name, ["Frutos do mar"]), name
+    for name in shellfish:
+        assert fm.matches_allergen(name, ["Frutos do mar"]), name
+        assert not fm.matches_allergen(name, ["Peixes"]), name
+
+
+def test_every_seafood_item_in_the_base_is_covered_by_fish_or_shellfish():
+    # Guarda contra palavra-chave faltando: nada da categoria "Pescados e frutos
+    # do mar" pode escapar das duas opções juntas.
+    missing = [
+        f.name for f in load_taco_foods()
+        if "Pescados" in f.category
+        and not any(
+            fm.matches_allergen(n, [choice])
+            for n in (f.name, f.display_name or f.name) for choice in ("Peixes", "Frutos do mar")
+        )
+    ]
+    assert missing == []
+
+
+def test_tree_nuts_key_blocks_nuts_but_not_peanut():
+    for name in ("Castanha-do-pará", "Castanha de caju", "Noz pecã", "Nozes", "Amêndoa", "Avelã"):
+        assert fm.matches_allergen(name, ["Oleaginosas"]), name
+    for name in ("Amendoim", "Arroz", "Pasta de amendoim"):
+        assert not fm.matches_allergen(name, ["Oleaginosas"]), name
+    assert fm.matches_allergen("Amendoim", ["Amendoim"])
+
+
+def test_gluten_and_lactose_choices_still_work_as_before():
+    assert fm.matches_allergen("Macarrão cozido", ["Glúten"])
+    assert not fm.matches_allergen("Pão de forma sem glúten", ["Glúten"])
+    assert fm.matches_allergen("Queijo, mozarela", ["Lactose"])
+
+
+# ---- dietas vegetarianas na lista de restrições ----
+
+_MEAT_AND_FISH = [
+    "Frango grelhado", "Carne bovina, patinho, cru", "Linguiça, porco, frita", "Presunto", "Bacon",
+    "Salmão grelhado", "Camarão cozido", "Quibe, frito", "Bife à milanesa de coxão mole", "Gelatina",
+    "Hambúrguer caseiro (carne)", "Estrogonofe de carne", "Feijoada", "Nuggets",
+]
+_PLANT_FOODS = [
+    "Arroz branco", "Feijão carioca", "Quibebe", "Pão de hambúrguer", "Hambúrguer de soja",
+    "Carne vegetal", "Couve, manteiga, crua", "Soja, queijo (tofu)", "Banana prata", "Azeite de oliva",
+]
+
+
+def test_ovolactovegetarian_blocks_meat_fish_and_shellfish_but_not_eggs_or_dairy():
+    for name in _MEAT_AND_FISH:
+        assert fm.matches_allergen(name, ["Ovolactovegetariano"]), name
+    for name in _PLANT_FOODS + ["Ovo de galinha", "Queijo, mozarela", "Leite integral", "Iogurte natural"]:
+        assert not fm.matches_allergen(name, ["Ovolactovegetariano"]), name
+
+
+def test_strict_vegetarian_also_blocks_eggs_and_dairy_but_not_plant_milks():
+    for name in _MEAT_AND_FISH + ["Ovo de galinha", "Queijo, mozarela", "Leite integral", "Manteiga", "Maionese"]:
+        assert fm.matches_allergen(name, ["Vegetariano"]), name
+    for name in _PLANT_FOODS + ["Leite de coco", "Leite de aveia", "Bebida de soja sem açúcar"]:
+        assert not fm.matches_allergen(name, ["Vegetariano"]), name
+
+
+def test_vegetarian_diets_cover_every_meat_and_fish_item_in_the_base():
+    # Guarda contra palavra-chave faltando, e contra marcar verdura/fruta/castanha por engano.
+    foods = load_taco_foods()
+    for key in ("Ovolactovegetariano", "Vegetariano"):
+        escaped = [
+            f.name for f in foods
+            if ("Carnes" in f.category or "Pescados" in f.category)
+            and not any(fm.matches_allergen(n, [key]) for n in (f.name, f.display_name or f.name))
+        ]
+        assert escaped == [], (key, escaped)
+        wrongly_blocked = [
+            f.name for f in foods
+            if any(c in f.category for c in ("Verduras", "Frutas", "Leguminosas", "Nozes", "Gorduras"))
+            and not any(w in f.name.lower() for w in ("manteiga, com sal", "manteiga, sem sal", "pão, de queijo"))
+            and any(fm.matches_allergen(n, [key]) for n in (f.name, f.display_name or f.name))
+        ]
+        assert wrongly_blocked == [], (key, wrongly_blocked)
+
+
+def test_couve_manteiga_is_a_vegetable_not_dairy():
+    assert not fm.matches_allergen("Couve, manteiga, crua", ["Lactose"])
+    assert not fm.matches_allergen("Couve, manteiga, crua", ["Laticínios"])
+    assert fm.matches_allergen("Manteiga, com sal", ["Lactose"])

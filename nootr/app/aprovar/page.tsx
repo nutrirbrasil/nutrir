@@ -91,12 +91,12 @@ function MacroRow({
       <td className="py-1.5 pr-3 text-right tabular-nums text-nootr-muted">
         {hasRange ? `${min}–${max}${unit}` : target != null ? `${target}${unit}` : "—"}
       </td>
-      <td className={`py-1.5 pr-3 text-right tabular-nums font-medium ${outOfRange ? "text-nootr-bordoSoft" : "text-nootr-cream"}`}>
+      <td className={`py-1.5 pr-3 text-right tabular-nums font-medium ${outOfRange ? "text-nootr-orangeSoft" : "text-nootr-white"}`}>
         {rounded}{unit}
       </td>
       {/* A seta repete o que a cor diz, pra diferença continuar legível em
-          preto e branco ou pra quem não distingue o bordô do cinza. */}
-      <td className={`py-1.5 text-right tabular-nums ${outOfRange ? "text-nootr-bordoSoft" : "text-nootr-faint"}`}>
+          preto e branco ou pra quem não distingue o laranja do cinza. */}
+      <td className={`py-1.5 text-right tabular-nums ${outOfRange ? "text-nootr-orangeSoft" : "text-nootr-faint"}`}>
         {delta == null ? "—" : delta === 0 ? "✓ 0" : `${delta > 0 ? "↑ +" : "↓ "}${delta}`}
       </td>
     </tr>
@@ -286,7 +286,7 @@ function AprovarContent({ token }: { token: string }) {
   if (deniedAccess) {
     return (
       <div className="mx-auto max-w-md px-6 py-24 text-center">
-        <p className="font-display text-2xl text-nootr-cream">Sem acesso</p>
+        <p className="font-display text-2xl text-nootr-white">Sem acesso</p>
         <p className="mt-2 text-sm text-nootr-muted">Essa página é restrita ao admin do Nootr.</p>
       </div>
     );
@@ -300,7 +300,7 @@ function AprovarContent({ token }: { token: string }) {
         subtitle="Dietas geradas pelo Nootr aguardando sua revisão, mais receitas e alimentos enviados pelos usuários. O que você aprovar passa a valer para todo mundo."
       />
 
-      {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
+      {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
       <section className="card mt-6 space-y-4">
         <p className="label-caps">Dietas pendentes ({diets.length})</p>
@@ -312,7 +312,7 @@ function AprovarContent({ token }: { token: string }) {
               <li key={d.id} className="rounded-lg bg-nootr-black/40 px-3.5 py-3">
                 <div className="flex flex-wrap items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm text-nootr-cream">{d.name}</p>
+                    <p className="text-sm text-nootr-white">{d.name}</p>
                     <p className="text-xs text-nootr-faint">{d.user_email ?? d.user_id}</p>
                   </div>
                   <div className="flex shrink-0 flex-wrap justify-end gap-2 text-xs">
@@ -361,7 +361,7 @@ function AprovarContent({ token }: { token: string }) {
                       return (
                       <div key={meal.id} className="space-y-2">
                         <div className="flex flex-wrap items-baseline justify-between gap-2">
-                          <p className="text-xs font-semibold uppercase tracking-caps text-nootr-cream">
+                          <p className="text-xs font-semibold uppercase tracking-caps text-nootr-white">
                             {meal.name} · {meal.time}
                           </p>
                           <p className="text-[11px] tabular-nums text-nootr-faint">
@@ -417,7 +417,7 @@ function AprovarContent({ token }: { token: string }) {
               <li key={r.id} className="rounded-lg bg-nootr-black/40 px-3.5 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm text-nootr-cream">{r.name}</p>
+                    <p className="text-sm text-nootr-white">{r.name}</p>
                     <p className="text-xs text-nootr-faint">usuário: {r.user_email ?? r.user_id}</p>
                     <p className="mt-1 truncate text-xs text-nootr-muted">
                       {r.ingredients.map((i) => i.name).join(", ")}
@@ -448,7 +448,7 @@ function AprovarContent({ token }: { token: string }) {
               <li key={f.id} className="rounded-lg bg-nootr-black/40 px-3.5 py-3">
                 <div className="flex items-start justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-sm text-nootr-cream">{f.name}</p>
+                    <p className="text-sm text-nootr-white">{f.name}</p>
                     <p className="text-xs text-nootr-faint">usuário: {f.user_email ?? f.user_id}</p>
                     <p className="mt-1 text-xs text-nootr-muted">
                       {f.kcal_100g} kcal · P {f.protein_100g}g · C {f.carbs_100g}g · G {f.fat_100g}g (por 100g)

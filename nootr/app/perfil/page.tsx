@@ -2,21 +2,22 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { SkeletonPage } from "@/components/Skeleton";
 import { RequireAuth } from "@/components/RequireAuth";
 import { useAuth } from "@/components/AuthProvider";
-import { TagListInput } from "@/components/TagListInput";
+import { AllergyPicker } from "@/components/AllergyPicker";
 import { TacoTagListInput } from "@/components/TacoTagListInput";
 import { PageHeader } from "@/components/PageHeader";
 import { SectionHeader } from "@/components/SectionHeader";
 import { Icon } from "@/components/Icon";
 import {
-  CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorPayload, type CalorieCalculatorState,
+  CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorPayload, calorieCalculatorTarget,
+  type CalorieCalculatorState,
 } from "@/components/CalorieCalculator";
 import { nootrApi } from "@/lib/api";
-import { COUNTRY_OPTIONS } from "@/lib/countries";
+import { CountryOptions } from "@/components/CountryOptions";
 import type { Profile } from "@/lib/types";
+import { siteUrl } from "@/lib/site";
 
 function mergeUnique(a: string[], b: string[]): string[] {
   const merged = [...a];
@@ -27,7 +28,6 @@ function mergeUnique(a: string[], b: string[]): string[] {
 }
 
 function PerfilContent({ token }: { token: string }) {
-  const router = useRouter();
   const { signOut } = useAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
@@ -59,7 +59,7 @@ function PerfilContent({ token }: { token: string }) {
         setProfile(p);
         setCalState({
           formula: p.formula,
-          objective: p.formula === "harris_benedict" ? "muscle_gain" : "weight_loss",
+          objective: p.objective ?? (p.formula === "harris_benedict" ? "hypertrophy" : "weight_loss"),
           sex: p.sex ?? "",
           age: p.age ? String(p.age) : "",
           weight: p.weight_kg ? String(p.weight_kg) : "",
@@ -132,7 +132,7 @@ function PerfilContent({ token }: { token: string }) {
     try {
       await nootrApi.deleteAccount(token);
       await signOut();
-      router.replace("/");
+      window.location.href = siteUrl("/"); // conta excluída: volta pro site de vendas
     } catch (err) {
       setDeleteError(err instanceof Error ? err.message : "Não consegui excluir a conta agora.");
       setDeleting(false);
@@ -147,6 +147,9 @@ function PerfilContent({ token }: { token: string }) {
   // No modo g/kg os percentuais não governam nada, então não faz sentido
   // exigir que somem 100 pra salvar.
   const macrosOk = macroMode === "per_kg" || proteinPct + carbsPct + fatPct === 100;
+  // Alvo que sairia com o que está na tela (ainda não salvo) vs o salvo.
+  const newTarget = calorieCalculatorTarget(calState);
+  const currentTarget = profile?.target_calories ? Math.round(profile.target_calories) : null;
 
   return (
     <div className="mx-auto max-w-3xl pb-4">
@@ -165,11 +168,7 @@ function PerfilContent({ token }: { token: string }) {
               value={currentCountry}
               onChange={(e) => switchCountry(e.target.value)}
             >
-              {COUNTRY_OPTIONS.map((c) => (
-                <option key={c.id} value={c.id}>
-                  {c.label}
-                </option>
-              ))}
+              <CountryOptions />
             </select>
           </div>
         }
@@ -185,8 +184,8 @@ function PerfilContent({ token }: { token: string }) {
             <Icon name="crown" size={18} />
           </span>
           <div>
-            <p className="text-sm text-nootr-cream">
-              Plano <span className="font-semibold text-nootr-bordoSoft">{currentPlan === "pro" ? "Pro" : "Basic"}</span>
+            <p className="text-sm text-nootr-white">
+              Plano <span className="font-semibold text-nootr-orangeSoft">{currentPlan === "pro" ? "Pro" : "Basic"}</span>
             </p>
             <p className="text-xs text-nootr-muted">
               {currentPlan === "pro"
@@ -220,7 +219,7 @@ function PerfilContent({ token }: { token: string }) {
           <SectionHeader
             icon="pie"
             title="Distribuição de macros"
-            subtitle="Usada como alvo ao montar a dieta e para equilibrar as substituições (busca bater a proteína, mantendo carbo e gordura perto do original)."
+            subtitle="Escolha a forma de calcular e como distribuir os macronutrientes."
           />
 
           {/* g/kg é do Pro: no Basic a opção aparece com cadeado (convite pro
@@ -252,10 +251,6 @@ function PerfilContent({ token }: { token: string }) {
             <div className="mt-5 rounded-xl bg-nootr-black/40 p-4">
               {profile?.weight_kg ? (
                 <>
-                  <p className="text-sm text-nootr-cream">
-                    Proteína e gordura por grama por quilo do seu peso ({profile.weight_kg} kg), carboidrato fecha
-                    as calorias que sobram.
-                  </p>
                   <MacroPerKgEditor
                     weightKg={profile.weight_kg}
                     calories={profile.target_calories}
@@ -264,10 +259,6 @@ function PerfilContent({ token }: { token: string }) {
                     onProteinChange={setProteinGPerKg}
                     onFatChange={setFatGPerKg}
                   />
-                  <p className="mt-3 text-xs text-nootr-faint">
-                    É assim que o Nootr monta a dieta quando você cria pelo app. Pra ajustar à mão, troque para
-                    &ldquo;Por percentual&rdquo;.
-                  </p>
                 </>
               ) : (
                 <p className="text-sm text-nootr-muted">
@@ -280,20 +271,20 @@ function PerfilContent({ token }: { token: string }) {
           <div className="mt-6 flex flex-wrap items-center gap-8">
             <MacroDonut protein={proteinPct} carbs={carbsPct} fat={fatPct} />
             <div className="min-w-[220px] flex-1 space-y-1.5">
-              <MacroPctInput label="Proteína" color="#8A1E32" value={proteinPct} onChange={setProteinPct} calories={profile?.target_calories} kcalPerG={4} />
-              <MacroPctInput label="Carboidrato" color="#B04A5C" value={carbsPct} onChange={setCarbsPct} calories={profile?.target_calories} kcalPerG={4} />
-              <MacroPctInput label="Gordura" color="#EDE8E2" value={fatPct} onChange={setFatPct} calories={profile?.target_calories} kcalPerG={9} />
+              <MacroPctInput label="Proteína" color="#F76215" value={proteinPct} onChange={setProteinPct} calories={profile?.target_calories} kcalPerG={4} />
+              <MacroPctInput label="Carboidrato" color="#FF9D6A" value={carbsPct} onChange={setCarbsPct} calories={profile?.target_calories} kcalPerG={4} />
+              <MacroPctInput label="Gordura" color="#FFFFFF" value={fatPct} onChange={setFatPct} calories={profile?.target_calories} kcalPerG={9} />
             </div>
           </div>
-          <p className={`mt-4 flex items-center gap-1.5 text-xs ${macrosOk ? "text-nootr-faint" : "text-nootr-bordoSoft"}`}>
-            <span className={`h-1.5 w-1.5 rounded-full ${macrosOk ? "bg-nootr-gold/70" : "bg-nootr-bordoSoft"}`} />
+          <p className={`mt-4 flex items-center gap-1.5 text-xs ${macrosOk ? "text-nootr-faint" : "text-nootr-orangeSoft"}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${macrosOk ? "bg-nootr-gold/70" : "bg-nootr-orangeSoft"}`} />
             Soma: {proteinPct + carbsPct + fatPct}%{!macrosOk && ", o ideal é somar 100%"}
           </p>
           </>
           )}
         </div>
 
-        {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
+        {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
         {savedMsg && (
           <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
             <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
@@ -302,17 +293,26 @@ function PerfilContent({ token }: { token: string }) {
         )}
 
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nootr-line pt-5">
-          {profile?.target_calories ? (
-            <p className="text-sm text-nootr-muted">
-              Alvo atual:{" "}
-              <span className="font-display text-2xl text-nootr-cream">
-                {Math.round(profile.target_calories)}
-              </span>{" "}
-              kcal/dia
-            </p>
-          ) : (
-            <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
-          )}
+          <div className="space-y-1">
+            {profile?.target_calories ? (
+              <p className="text-sm text-nootr-muted">
+                Alvo atual:{" "}
+                <span className="font-display text-2xl text-nootr-white">
+                  {Math.round(profile.target_calories)}
+                </span>{" "}
+                kcal/dia
+              </p>
+            ) : (
+              <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
+            )}
+            {/* Só aparece com alteração ainda não salva que muda o alvo. */}
+            {newTarget !== null && newTarget !== currentTarget && (
+              <p className="text-sm text-nootr-muted">
+                Novo Alvo:{" "}
+                <span className="font-display text-2xl text-nootr-orangeSoft">{newTarget}</span> kcal/dia
+              </p>
+            )}
+          </div>
           <button onClick={handleSave} disabled={saving} className="btn-primary">
             {saving ? "Salvando…" : "Salvar perfil"}
           </button>
@@ -324,21 +324,21 @@ function PerfilContent({ token }: { token: string }) {
       {/* Zona de risco: mesmo padrão de confirmação inline usado no "Reiniciar
           Noo" (ver NooChat.tsx), nunca window.confirm() nativo. */}
       <section className="card card-sheen mt-6" style={{ animationDelay: "0.15s" }}>
-        <p className="text-sm font-semibold text-nootr-cream">Excluir conta</p>
+        <p className="text-sm font-semibold text-nootr-white">Excluir conta</p>
         <p className="mt-1 text-xs text-nootr-muted">
           Apaga sua dieta, preferências, conversas com o Noo, alimentos e receitas próprias, e o
           login. Não tem como desfazer.
         </p>
-        {deleteError && <p className="mt-2 text-xs text-nootr-bordoSoft">{deleteError}</p>}
+        {deleteError && <p className="mt-2 text-xs text-nootr-orangeSoft">{deleteError}</p>}
         {confirmingDelete ? (
-          <div className="mt-3 rounded-lg bg-nootr-wine/25 px-3.5 py-3">
-            <p className="text-sm text-nootr-cream">Tem certeza? Isso não pode ser desfeito.</p>
+          <div className="mt-3 rounded-lg bg-nootr-ember/25 px-3.5 py-3">
+            <p className="text-sm text-nootr-white">Tem certeza? Isso não pode ser desfeito.</p>
             <div className="mt-2.5 flex gap-2">
               <button
                 type="button"
                 onClick={handleDeleteAccount}
                 disabled={deleting}
-                className="rounded-lg bg-nootr-bordo px-3 py-1.5 text-xs font-semibold text-nootr-cream transition-colors hover:bg-nootr-bordoDeep disabled:opacity-50"
+                className="rounded-lg bg-nootr-orange px-3 py-1.5 text-xs font-semibold text-nootr-white transition-colors hover:bg-nootr-orangeDeep disabled:opacity-50"
               >
                 {deleting ? "Excluindo…" : "Sim, excluir minha conta"}
               </button>
@@ -351,7 +351,7 @@ function PerfilContent({ token }: { token: string }) {
           <button
             type="button"
             onClick={() => setConfirmingDelete(true)}
-            className="btn-ghost mt-3 px-3 py-1.5 text-xs text-nootr-bordoSoft"
+            className="btn-ghost mt-3 px-3 py-1.5 text-xs text-nootr-orangeSoft"
           >
             Excluir conta
           </button>
@@ -367,7 +367,8 @@ function PreferencesSection({ token }: { token: string }) {
   const [savedMsg, setSavedMsg] = useState("");
   const [error, setError] = useState("");
 
-  const [avoid, setAvoid] = useState<string[]>([]);
+  const [allergies, setAllergies] = useState<string[]>([]);
+  const [dislikes, setDislikes] = useState<string[]>([]);
   const [likesPantry, setLikesPantry] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
 
@@ -377,7 +378,8 @@ function PreferencesSection({ token }: { token: string }) {
       .getPreferences(token)
       .then((p) => {
         if (!active) return;
-        setAvoid(mergeUnique(p.allergies, p.dislikes));
+        setAllergies(p.allergies);
+        setDislikes(p.dislikes);
         setLikesPantry(mergeUnique(p.likes, p.pantry));
         setNotes(p.notes);
       })
@@ -394,8 +396,8 @@ function PreferencesSection({ token }: { token: string }) {
     setSavedMsg("");
     try {
       await nootrApi.updatePreferences(token, {
-        allergies: avoid,
-        dislikes: avoid,
+        allergies,
+        dislikes,
         likes: likesPantry,
         pantry: likesPantry,
         notes,
@@ -420,16 +422,26 @@ function PreferencesSection({ token }: { token: string }) {
         <p className="text-sm text-nootr-muted">Carregando…</p>
       ) : (
         <>
+          <AllergyPicker
+            label="Alergias | Intolerâncias"
+            hint="Marque o que você tem. Esses itens nunca serão sugeridos nas trocas."
+            value={allergies}
+            onChange={setAllergies}
+          />
+
+          <div className="h-px w-full bg-gradient-to-r from-transparent via-nootr-orange to-transparent" />
+
           <div className="grid gap-6 sm:grid-cols-2">
-            <TagListInput
-              label="Alergias / Não gosto"
-              hint="Esses itens serão evitados pelo Nootr"
-              value={avoid}
-              onChange={setAvoid}
+            <TacoTagListInput
+              token={token}
+              label="Aversão | Não gosto"
+              hint="Busque os alimentos. Eles não serão sugeridos nas trocas."
+              value={dislikes}
+              onChange={setDislikes}
             />
             <TacoTagListInput
               token={token}
-              label="Gosto / Costumo ter em casa"
+              label="Gosto | Costumo ter em casa"
               hint="Esses itens escolhidos serão priorizados nas escolhas do Nootr"
               value={likesPantry}
               onChange={setLikesPantry}
@@ -448,7 +460,7 @@ function PreferencesSection({ token }: { token: string }) {
             />
           </div>
 
-          {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
+          {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
           {savedMsg && (
             <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
               <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
@@ -471,7 +483,7 @@ function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; f
   const pEnd = protein * 3.6;
   const cEnd = pEnd + carbs * 3.6;
   const fEnd = cEnd + fat * 3.6;
-  const gradient = `conic-gradient(#8A1E32 0deg ${pEnd}deg, #B04A5C ${pEnd}deg ${cEnd}deg, #EDE8E2 ${cEnd}deg ${fEnd}deg, #2A0E15 ${fEnd}deg 360deg)`;
+  const gradient = `conic-gradient(#F76215 0deg ${pEnd}deg, #FF9D6A ${pEnd}deg ${cEnd}deg, #FFFFFF ${cEnd}deg ${fEnd}deg, #1A0B04 ${fEnd}deg 360deg)`;
   return (
     <div
       className="relative h-32 w-32 shrink-0 rounded-full transition-shadow duration-500"
@@ -481,7 +493,7 @@ function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; f
       }}
     >
       <div className="absolute inset-[11px] flex flex-col items-center justify-center rounded-full border border-nootr-line/60 bg-nootr-black">
-        <span className={`font-display text-2xl leading-none transition-colors ${complete ? "text-nootr-cream" : "text-nootr-bordoSoft"}`}>
+        <span className={`font-display text-2xl leading-none transition-colors ${complete ? "text-nootr-white" : "text-nootr-orangeSoft"}`}>
           {total}%
         </span>
         <span className="mt-0.5 text-[10px] uppercase tracking-caps text-nootr-faint">macros</span>
@@ -513,10 +525,10 @@ function MacroPctInput({
   }
 
   return (
-    <div className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-nootr-wine/15">
+    <div className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-nootr-ember/15">
       <div className="flex items-center gap-2">
         <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}66` }} />
-        <span className="text-sm text-nootr-cream">{label}</span>
+        <span className="text-sm text-nootr-white">{label}</span>
         {grams != null && <span className="text-xs text-nootr-faint">~{grams}g/dia</span>}
       </div>
       <div className="flex items-center gap-1">
@@ -596,9 +608,9 @@ function MacroPerKgEditor({
       <div className="rounded-lg bg-nootr-black px-3 py-2.5">
         <div className="flex items-center justify-between">
           <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Proteína</p>
-          <p className="text-[10px] tabular-nums text-nootr-bordoSoft">{pPct}%</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{pPct}%</p>
         </div>
-        <p className="mt-0.5 tabular-nums text-nootr-cream">{proteinG}g</p>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{proteinG}g</p>
         <div className="mt-1.5 flex items-center gap-1">
           <input
             type="number"
@@ -618,18 +630,18 @@ function MacroPerKgEditor({
       <div className="rounded-lg bg-nootr-black px-3 py-2.5">
         <div className="flex items-center justify-between">
           <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Carboidrato</p>
-          <p className="text-[10px] tabular-nums text-nootr-bordoSoft">{cPct}%</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{cPct}%</p>
         </div>
-        <p className="mt-0.5 tabular-nums text-nootr-cream">{carbsG}g</p>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{carbsG}g</p>
         <p className="mt-1.5 text-[10px] text-nootr-faint">o que sobra das calorias</p>
       </div>
 
       <div className="rounded-lg bg-nootr-black px-3 py-2.5">
         <div className="flex items-center justify-between">
           <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Gordura</p>
-          <p className="text-[10px] tabular-nums text-nootr-bordoSoft">{fPct}%</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{fPct}%</p>
         </div>
-        <p className="mt-0.5 tabular-nums text-nootr-cream">{fatG}g</p>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{fatG}g</p>
         <div className="mt-1.5 flex items-center gap-1">
           <input
             type="number"

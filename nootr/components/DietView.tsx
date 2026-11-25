@@ -30,7 +30,7 @@ export function DietView({ diet, date }: Props) {
     <div className="space-y-5">
       <div className="card">
         <div className="flex items-baseline justify-between">
-          <h2 className="font-display text-2xl text-nootr-cream">{diet.name}</h2>
+          <h2 className="font-display text-2xl text-nootr-white">{diet.name}</h2>
           <p className="text-xs uppercase tracking-caps text-nootr-faint">{date}</p>
         </div>
         <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
@@ -55,7 +55,7 @@ export function DietView({ diet, date }: Props) {
         return (
           <article key={meal.id} className="card card-hover">
             <div className="flex items-center justify-between border-b border-nootr-line pb-3">
-              <h3 className="font-display text-xl text-nootr-cream">{meal.name}</h3>
+              <h3 className="font-display text-xl text-nootr-white">{meal.name}</h3>
               <span className="text-xs uppercase tracking-caps text-nootr-faint">{meal.time}</span>
             </div>
             <ul className="mt-3 space-y-2.5">
@@ -69,7 +69,7 @@ export function DietView({ diet, date }: Props) {
                 const qtyDisplay = qty.endsWith(")") ? qty : `(${qty})`;
                 return (
                   <li key={`${food.name}-${i}`} className="flex items-baseline justify-between gap-4 text-sm">
-                    <span className="text-nootr-cream">
+                    <span className="text-nootr-white">
                       {food.name} <span className="text-xs text-nootr-faint">{qtyDisplay}</span>
                     </span>
                     <span className="num shrink-0 text-xs text-nootr-muted">
@@ -113,7 +113,7 @@ function MacroBar({
       </p>
       <div className="mt-2 h-1 overflow-hidden rounded-full bg-nootr-line">
         <div
-          className="h-full rounded-full bg-gradient-to-r from-nootr-bordoDeep to-nootr-bordo transition-all duration-500"
+          className="h-full rounded-full bg-gradient-to-r from-nootr-orangeDeep to-nootr-orange transition-all duration-500"
           style={{ width: `${pct}%` }}
         />
       </div>

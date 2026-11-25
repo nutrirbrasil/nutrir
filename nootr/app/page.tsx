@@ -1,43 +1,32 @@
-import Link from "next/link";
-import { QuickActions } from "@/components/QuickActions";
+import { Hero } from "@/components/home/Hero";
+import { Marquee } from "@/components/home/Marquee";
+import { Showcase } from "@/components/home/Showcase";
+import { Stats } from "@/components/home/Stats";
+import { NooDemo } from "@/components/home/NooDemo";
+import { Pricing } from "@/components/home/Pricing";
+import { Faq } from "@/components/home/Faq";
+import { FinalCta } from "@/components/home/FinalCta";
+import { FullBleed } from "@/components/home/FullBleed";
 
+/* Home no estilo produto em movimento: herói com o Noo digitando, faixas de
+   situações, vitrine que troca ao rolar, números que contam, preços e FAQ.
+   Todo movimento está ligado a um dado ou a uma ação do produto, e tudo
+   respeita prefers-reduced-motion (ver globals.css, bloco home-*). */
 export default function HomePage() {
   return (
-    <div>
-      {/* Hero */}
-      <section className="relative overflow-hidden rounded-md bg-nootr-coal px-8 py-16 sm:px-14 sm:py-24">
-        <div className="relative max-w-2xl">
-          <p className="text-[11px] font-semibold uppercase tracking-caps text-nootr-bordoSoft">
-            Sua dieta, adaptada ao real
-          </p>
-          <h1 className="mt-4 font-display text-5xl leading-[1.05] text-nootr-cream sm:text-6xl">
-            Comeu fora do plano?
-            <br />
-            <span className="italic text-nootr-bordoSoft">O Nootr ajusta o resto do dia.</span>
-          </h1>
-          <p className="mt-6 max-w-lg text-[15px] leading-relaxed text-nootr-muted">
-            Monte sua dieta com alimentos reais, registre o que saiu do plano e receba o dia
-            rebalanceado, mantendo calorias e proteína, sem culpa.
-          </p>
-          <div className="mt-10 flex flex-wrap items-center gap-4">
-            <Link href="/dieta" className="btn-primary px-7 py-3">
-              Ver minha dieta
-            </Link>
-            <Link href="/dieta" className="btn-ghost">
-              Montar dieta do zero →
-            </Link>
-          </div>
+    <div className="-mb-10">
+      <Hero />
+      <Marquee />
+      <Showcase />
+      <Stats />
+      <NooDemo />
+      <Pricing />
+      <FullBleed className="bg-nootr-black">
+        <div className="mx-auto max-w-5xl px-5 py-20 sm:py-28">
+          <Faq />
         </div>
-      </section>
-
-      {/* Ações rápidas */}
-      <section className="mt-16">
-        <div className="divider-bordo mb-4" />
-        <h2 className="font-display text-2xl text-nootr-cream">Ações rápidas</h2>
-        <div className="mt-6">
-          <QuickActions />
-        </div>
-      </section>
+      </FullBleed>
+      <FinalCta />
     </div>
   );
 }

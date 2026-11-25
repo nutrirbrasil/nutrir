@@ -140,6 +140,7 @@ export interface CustomFood extends CustomFoodInput {
 
 export type Plan = "basic" | "pro";
 export type Formula = "manual" | "harris_benedict" | "mifflin_st_jeor";
+export type Objective = "weight_loss" | "hypertrophy" | "recomposition";
 export type ActivityLevel = "sedentario" | "leve" | "moderado" | "intenso" | "atleta";
 
 export interface MacroTargets {
@@ -168,6 +169,8 @@ export interface Profile {
   height_cm: number | null;
   activity_level: ActivityLevel | null;
   formula: Formula;
+  // Objetivo escolhido na calculadora; null = nunca escolhido (ver backend profile.py).
+  objective: Objective | null;
   target_calories: number | null;
   // "percent" (padrão, único do Basic) ou "per_kg" (Pro): só muda como as
   // metas aparecem/são editadas. A dieta gerada pelo Nootr usa g/kg sempre.

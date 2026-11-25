@@ -20,7 +20,7 @@ const RECIPE_STATUS_LABEL: Record<Recipe["status"], string> = {
 
 function RecipeStatusBadge({ status }: { status: Recipe["status"] }) {
   const color =
-    status === "approved" ? "text-nootr-gold" : status === "rejected" ? "text-nootr-bordoSoft" : "text-nootr-faint";
+    status === "approved" ? "text-nootr-gold" : status === "rejected" ? "text-nootr-orangeSoft" : "text-nootr-faint";
   return <span className={`text-xs ${color}`}>{RECIPE_STATUS_LABEL[status]}</span>;
 }
 
@@ -133,7 +133,7 @@ function ReceitasContent({ token }: { token: string }) {
             </div>
           )}
 
-          {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
+          {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
 
           {recipes.length === 0 && !creating ? (
             <EmptyState
@@ -152,7 +152,7 @@ function ReceitasContent({ token }: { token: string }) {
                   <div className="flex items-center justify-between gap-3">
                     <div className="min-w-0">
                       <div className="flex items-center gap-2">
-                        <p className="text-sm text-nootr-cream">{r.name}</p>
+                        <p className="text-sm text-nootr-white">{r.name}</p>
                         <RecipeStatusBadge status={r.status} />
                       </div>
                       <p className="truncate text-xs text-nootr-faint">
@@ -162,7 +162,7 @@ function ReceitasContent({ token }: { token: string }) {
                     <button
                       type="button"
                       onClick={() => handleDelete(r.id)}
-                      className="shrink-0 text-xs text-nootr-muted transition-colors hover:text-nootr-bordoSoft"
+                      className="shrink-0 text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
                     >
                       remover
                     </button>
@@ -181,7 +181,7 @@ function ReceitasContent({ token }: { token: string }) {
               <ul className="mt-3 divide-y divide-nootr-line/40">
                 {globalRecipes.map((r) => (
                   <li key={r.id} className="px-1 py-3">
-                    <p className="text-sm text-nootr-cream">{r.name}</p>
+                    <p className="text-sm text-nootr-white">{r.name}</p>
                     <p className="truncate text-xs text-nootr-faint">
                       {r.ingredients.map((i) => i.name).join(", ")}
                     </p>

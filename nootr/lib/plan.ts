@@ -5,15 +5,12 @@ export const BASIC_MAX_RECIPES = 5;
 
 // Recursos planejados para o plano Pro (ainda não implementados), cada um com
 // um título e uma descrição curta. O Noo já existe (Basic e Pro, ver
-// plan_limits.NOO_DAILY_MESSAGES), não entra aqui.
-export const PRO_SOON: { title: string; description: string }[] = [
-  {
-    title: "NooTravel",
-    description: "Vai viajar? Adapte sua dieta por país.",
-  },
-];
+// plan_limits.NOO_DAILY_MESSAGES), não entra aqui. Vazio de propósito: o
+// NooTravel saiu do roadmap por enquanto, e o PlanCard não renderiza o bloco
+// "Em breve no Pro" quando a lista está vazia.
+export const PRO_SOON: { title: string; description: string }[] = [];
 
-// Preços, fonte única, usada no onboarding, /plano e /lp. Sem cobrança de
+// Preços, fonte única, usada no onboarding, /plano e na home. Sem cobrança de
 // verdade ainda: escolher um plano só grava profile.plan/billing_cycle, não
 // passa por nenhum fluxo de pagamento. Basic não tem ciclo anual (ver decisão
 // em lib/plan.ts NUTRITIONIST_DISCOUNT_PCT_MONTHLY, evita prender alguém no
@@ -21,10 +18,10 @@ export const PRO_SOON: { title: string; description: string }[] = [
 // (PRO_ANNUAL_TOTAL); o valor "mensal" do anual é só o equivalente pra
 // comparação visual com o mensal recorrente.
 export const PLAN_PRICES = {
-  basic: { mensal: 19.9 },
-  pro: { mensal: 59.9, anual: 49.8 },
+  basic: { mensal: 20 },
+  pro: { mensal: 65, anual: 29.9 },
 } as const;
-export const PRO_ANNUAL_TOTAL = 597;
+export const PRO_ANNUAL_TOTAL = 359;
 
 export type BillingCycle = "mensal" | "anual";
 
@@ -49,7 +46,7 @@ export const PRO_ANNUAL_BILLING_NOTE = `cobrado ${formatCurrency(PRO_ANNUAL_TOTA
 // restringem por plano: diets.py save_diet/import exigem "pro";
 // plan_limits.py limita substituições/receitas no Basic).
 // Item comum (string) sai com o check de sempre; { text, icon: "noo" } sai
-// com a carinha do Noo no lugar do check e o texto em bordô, pra destacar o
+// com a carinha do Noo no lugar do check e o texto em laranja, pra destacar o
 // limite de mensagens do Noo (plan_limits.NOO_DAILY_MESSAGES), que é um
 // contador separado das substituições e não aparece em nenhuma outra linha.
 export type PlanFeature = string | { text: string; icon: "noo" };
@@ -76,9 +73,14 @@ export const PRO_FEATURES: PlanFeature[] = [
 // Bônus de destaque do plano Pro, exibidos em separado da lista de features
 // no PlanCard ("Bônus: ..."), ver POST /nootr/diets/generate e
 // app/nootricionista/page.tsx (desconto com a nutricionista cofundadora).
-export const PRO_BONUS = [
-  "Não tem dieta? Sem problema, assine o Pro e receba um plano alimentar revisado por um nutricionista",
-  "Descontos exclusivos em consultas com a nutricionista cofundadora do Nootr",
+export type PlanBonus = { lead?: string; text: string };
+
+export const PRO_BONUS: PlanBonus[] = [
+  {
+    lead: "Ganhe uma dieta:",
+    text: "Não tem dieta? Sem problema, receba um plano alimentar feito pelo Nootr e revisado por um nutricionista",
+  },
+  { text: "Descontos exclusivos em consultas com a nutricionista cofundadora do Nootr" },
 ];
 
 // Aviso legal de responsabilidade da dieta gerada automaticamente, exibido

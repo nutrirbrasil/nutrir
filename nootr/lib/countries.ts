@@ -219,9 +219,22 @@ const RAW: { id: string; label: string }[] = [
   { id: "ZZ", label: "Outro" },
 ];
 
-// "Outro" sempre por último, o resto em ordem alfabética (localeCompare
-// pt-BR trata acentos corretamente: "Áustria" fica com os "A", não no fim).
-export const COUNTRY_OPTIONS: { id: string; label: string }[] = [
-  ...RAW.filter((c) => c.id !== "ZZ").sort((a, b) => a.label.localeCompare(b.label, "pt-BR")),
+// Países principais (onde o Nootr mais espera ter gente), sempre no topo, nesta
+// ordem. O resto continua em ordem alfabética logo abaixo.
+const MAIN_IDS = ["BR", "PT", "US", "AR", "UY"];
+
+export const COUNTRY_MAIN: { id: string; label: string }[] = MAIN_IDS.map(
+  (id) => RAW.find((c) => c.id === id)!,
+);
+
+// Os demais em ordem alfabética (localeCompare pt-BR trata acentos corretamente:
+// "Áustria" fica com os "A", não no fim), "Outro" sempre por último.
+export const COUNTRY_REST: { id: string; label: string }[] = [
+  ...RAW.filter((c) => c.id !== "ZZ" && !MAIN_IDS.includes(c.id)).sort((a, b) =>
+    a.label.localeCompare(b.label, "pt-BR"),
+  ),
   ...RAW.filter((c) => c.id === "ZZ"),
 ];
+
+/** Lista completa na ordem de exibição (principais primeiro). */
+export const COUNTRY_OPTIONS: { id: string; label: string }[] = [...COUNTRY_MAIN, ...COUNTRY_REST];

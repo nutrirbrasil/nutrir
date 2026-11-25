@@ -3,14 +3,14 @@
 @tailwind utilities;
 
 body {
-  @apply bg-nootr-black text-nootr-cream antialiased;
+  @apply bg-nootr-black text-nootr-white antialiased;
   /* Grão sutil no lugar de um glow radial genérico: dá densidade material
      ao preto sem o clichê de "brilho respirando atrás do herói". */
   background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='120' height='120'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='100%25' height='100%25' filter='url(%23n)' opacity='0.025'/%3E%3C/svg%3E");
 }
 
 ::selection {
-  @apply bg-nootr-bordo text-nootr-cream;
+  @apply bg-nootr-orange text-nootr-white;
 }
 
 /* Scrollbar discreta, coerente com o tema */
@@ -18,15 +18,15 @@ body {
   width: 10px;
 }
 ::-webkit-scrollbar-track {
-  background: #0a0a0b;
+  background: #000000;
 }
 ::-webkit-scrollbar-thumb {
-  background: #232326;
+  background: #242424;
   border-radius: 8px;
-  border: 2px solid #0a0a0b;
+  border: 2px solid #000000;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: #5c1422;
+  background: #c04100;
 }
 
 /* Impressão/"salvar como PDF" da dieta (ver app/dieta/page.tsx), isola só o
@@ -65,36 +65,36 @@ body {
 
 @layer components {
   .btn-primary {
-    @apply inline-flex items-center justify-center gap-2 rounded-md bg-nootr-bordo px-5 py-2.5 text-sm font-semibold text-nootr-cream transition-colors duration-150 hover:bg-nootr-bordoDeep focus:outline-none focus-visible:ring-2 focus-visible:ring-nootr-bordoSoft focus-visible:ring-offset-2 focus-visible:ring-offset-nootr-black disabled:opacity-40;
+    @apply inline-flex items-center justify-center gap-2 rounded-md bg-nootr-orange px-5 py-2.5 text-sm font-semibold text-nootr-white transition-colors duration-150 hover:bg-nootr-orangeDeep focus:outline-none focus-visible:ring-2 focus-visible:ring-nootr-orangeSoft focus-visible:ring-offset-2 focus-visible:ring-offset-nootr-black disabled:opacity-40;
   }
   .btn-secondary {
-    @apply inline-flex items-center justify-center gap-2 rounded-md border border-nootr-line bg-transparent px-5 py-2.5 text-sm font-semibold text-nootr-cream transition-colors duration-150 hover:border-nootr-bordo hover:text-nootr-bordoSoft focus:outline-none focus-visible:ring-2 focus-visible:ring-nootr-bordoSoft;
+    @apply inline-flex items-center justify-center gap-2 rounded-md border border-nootr-line bg-transparent px-5 py-2.5 text-sm font-semibold text-nootr-white transition-colors duration-150 hover:border-nootr-orange hover:text-nootr-orangeSoft focus:outline-none focus-visible:ring-2 focus-visible:ring-nootr-orangeSoft;
   }
   .btn-ghost {
-    @apply inline-flex items-center gap-1.5 text-sm font-medium text-nootr-bordoSoft transition-colors hover:text-nootr-cream;
+    @apply inline-flex items-center gap-1.5 text-sm font-medium text-nootr-orangeSoft transition-colors hover:text-nootr-white;
   }
   .card {
-    @apply rounded-md bg-nootr-card p-6 shadow-[0_1px_0_rgba(239,233,223,0.03)_inset,0_14px_36px_-16px_rgba(0,0,0,0.7)];
+    @apply rounded-md bg-nootr-card p-6 shadow-[0_1px_0_rgba(255,255,255,0.04)_inset,0_14px_36px_-16px_rgba(0,0,0,0.7)];
   }
   .card-hover {
     @apply transition-all duration-200 hover:bg-nootr-line/10;
   }
   .input-field {
-    @apply block w-full rounded-md border border-nootr-line bg-nootr-black px-4 py-2.5 text-sm text-nootr-cream placeholder-nootr-faint transition-colors focus:border-nootr-bordo focus:outline-none focus:ring-1 focus:ring-nootr-bordo;
+    @apply block w-full rounded-md border border-nootr-line bg-nootr-black px-4 py-2.5 text-sm text-nootr-white placeholder-nootr-faint transition-colors focus:border-nootr-orange focus:outline-none focus:ring-1 focus:ring-nootr-orange;
   }
   .label-caps {
     @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-caps text-nootr-muted;
   }
-  .divider-bordo {
-    @apply h-px w-12 bg-gradient-to-r from-nootr-bordo to-transparent;
+  .divider-orange {
+    @apply h-px w-12 bg-gradient-to-r from-nootr-orange to-transparent;
   }
   .chip {
-    @apply rounded-full border border-nootr-line px-3.5 py-1.5 text-xs font-medium text-nootr-muted transition-colors duration-150 hover:border-nootr-bordo/60 hover:text-nootr-cream;
+    @apply rounded-full border border-nootr-line px-3.5 py-1.5 text-xs font-medium text-nootr-muted transition-colors duration-150 hover:border-nootr-orange/60 hover:text-nootr-white;
   }
   .chip-active {
-    @apply border-nootr-bordo bg-nootr-wine text-nootr-cream;
+    @apply border-nootr-orange bg-nootr-ember text-nootr-white;
   }
-  /* Selo de ícone (traço bordô sobre vinho), usado nos cabeçalhos de seção e
+  /* Selo de ícone (traço laranja sobre laranja escuro), usado nos cabeçalhos de seção e
      de página, mesmo estilo das opções de "Vamos começar". */
   /* Bloco de carregamento (ver components/Skeleton.tsx): base sólida com um
      brilho que atravessa, no lugar do texto "Carregando…". */
@@ -107,16 +107,16 @@ body {
     background: linear-gradient(
       90deg,
       transparent,
-      rgba(237, 232, 226, 0.06),
+      rgba(255, 255, 255, 0.06),
       transparent
     );
     animation: skeleton-sweep 1.4s ease-in-out infinite;
   }
   .icon-badge {
-    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-nootr-wine/40 text-nootr-bordoSoft transition-colors duration-200;
+    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-nootr-ember/40 text-nootr-orangeSoft transition-colors duration-200;
   }
   .icon-badge-lg {
-    @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-nootr-wine/40 text-nootr-bordoSoft transition-colors duration-200;
+    @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-nootr-ember/40 text-nootr-orangeSoft transition-colors duration-200;
   }
   /* Filete de brilho que surge no topo do cartão ao passar o mouse, detalhe
      premium sem precisar de overflow-hidden (não recorta dropdowns internos). */
@@ -130,7 +130,7 @@ body {
     left: 1.5rem;
     right: 1.5rem;
     height: 1px;
-    background: linear-gradient(90deg, transparent, rgba(176, 74, 92, 0.55), transparent);
+    background: linear-gradient(90deg, transparent, rgba(247, 98, 21, 0.55), transparent);
     opacity: 0;
     transition: opacity 0.35s ease;
     pointer-events: none;
@@ -142,7 +142,7 @@ body {
     @apply space-y-4 text-sm leading-relaxed text-nootr-muted;
   }
   .prose-legal h2 {
-    @apply pt-4 font-display text-xl italic text-nootr-cream;
+    @apply pt-4 font-display text-xl italic text-nootr-white;
   }
 
   /* Registro numérico: kcal, gramas, preços, percentuais. Separado da prosa
@@ -150,7 +150,7 @@ body {
      produto inteiro existe pra transformar "comi diferente" em números
      exatos. Sempre tabular, nunca itálico. */
   .num {
-    @apply font-mono font-medium tabular-nums tracking-tight text-nootr-cream;
+    @apply font-mono font-medium tabular-nums tracking-tight text-nootr-white;
   }
 
   /* "Razão": o motivo de uma refeição (o que saiu, o que entrou, o total
@@ -171,8 +171,8 @@ body {
 
 /* select escuro coerente entre navegadores */
 select.input-field option {
-  background-color: #19160f;
-  color: #efe9df;
+  background-color: #111111;
+  color: #ffffff;
 }
 
 /* animação sutil de entrada para cartões de resultado */
@@ -199,9 +199,9 @@ select.input-field option {
   animation: rise-in 0.35s cubic-bezier(0.22, 1, 0.36, 1) both;
 }
 
-/* ---------- Landing page (/lp): movimento premium, escopo lp-* ---------- */
+/* ---------- Página de vendas (home): movimento premium, escopo lp-* ---------- */
 
-/* reveal on scroll (controlado por IntersectionObserver em app/lp/Reveal.tsx) */
+/* reveal on scroll (controlado por IntersectionObserver em components/home/Reveal.tsx) */
 .lp-reveal {
   opacity: 0;
   transform: translateY(22px);
@@ -253,5 +253,89 @@ select.input-field option {
     opacity: 1;
     transform: none;
     transition: none;
+  }
+}
+
+
+/* ---------- Home (/): movimento de dados, escopo home-* ---------- */
+
+/* A página usa faixas de largura total (components/home/FullBleed.tsx); sem
+   isso o 100vw (que inclui a barra de rolagem) cria rolagem horizontal. */
+html {
+  overflow-x: clip;
+}
+
+/* Colunas de números sobem devagar atrás do herói: textura de "razão", não
+   um glow. A trilha tem o conteúdo duplicado, então -50% fecha o laço. */
+@keyframes home-drift {
+  from {
+    transform: translateY(0);
+  }
+  to {
+    transform: translateY(-50%);
+  }
+}
+.home-drift {
+  animation: home-drift 90s linear infinite;
+}
+
+@keyframes home-marquee {
+  from {
+    transform: translateX(0);
+  }
+  to {
+    transform: translateX(-50%);
+  }
+}
+.home-marquee-track {
+  display: flex;
+  width: max-content;
+  gap: 0.75rem;
+  animation: home-marquee 48s linear infinite;
+}
+.home-marquee-reverse {
+  animation-direction: reverse;
+  animation-duration: 56s;
+}
+.home-marquee-row:hover .home-marquee-track {
+  animation-play-state: paused;
+}
+.home-marquee-row {
+  overflow: hidden;
+  -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+  mask-image: linear-gradient(90deg, transparent, #000 8%, #000 92%, transparent);
+}
+
+@keyframes home-caret {
+  50% {
+    opacity: 0;
+  }
+}
+.home-caret {
+  animation: home-caret 1s steps(1) infinite;
+}
+
+@keyframes home-dot {
+  0%,
+  80%,
+  100% {
+    opacity: 0.25;
+    transform: translateY(0);
+  }
+  40% {
+    opacity: 1;
+    transform: translateY(-2px);
+  }
+}
+.home-dot {
+  animation: home-dot 1.1s ease-in-out infinite;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .home-drift,
+  .home-marquee-track,
+  .home-caret,
+  .home-dot {
+    animation: none;
   }
 }

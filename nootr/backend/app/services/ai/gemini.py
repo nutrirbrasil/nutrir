@@ -8,6 +8,7 @@ de macros ou TACO aqui.
 import base64
 import json
 import time
+import unicodedata
 
 import httpx
 
@@ -197,7 +198,7 @@ de trigo/cevada/aveia), é sempre a bebida caseira batida de fruta com leite.
 específico (ex: "Big Mac", "Quarteirão", "McChicken", "Cheeseburguer do McDonald's", "Whopper"), NÃO \
 decomponha, mantenha como UM item atômico só com esse nome, esses já existem cadastrados na tabela \
 nutricional como item medido de verdade (decompor destruiria essa precisão). Só decomponha quando for \
-descrição genérica sem marca ("um hambúrguer", "um x-tudo", "um cheeseburguer" sem dizer de qual rede).
+descrição genérica sem marca ("um hambúrguer", "um x-tudo", "um cheeseburguer" sem dizer de qual rede). OUTRA EXCEÇÃO: "hambúrguer caseiro" SEM a pessoa listar os ingredientes é UM item só, "hambúrguer caseiro (carne)" (ou "hambúrguer caseiro (frango)" se ela disser frango): já existe cadastrado com a receita padrão (pão de hambúrguer, 120g de carne, queijo mussarela, ketchup, mostarda, cebola, tomate e alface). Se ela listar os ingredientes dela, aí decomponha nos ingredientes citados.
   * "sanduíche natural"/sanduíche sem mais detalhe -> "pão de forma" (padrão de sanduíche natural no \
 Brasil, só use outro tipo se o texto nomear um específico, ex: "pão sírio", "pão integral"), o recheio \
 citado (ex: "isca de carne", "atum", "frango desfiado") e CADA complemento/molho citado como item separado \
@@ -529,7 +530,7 @@ def generate_diet(
         fat_g=round(fat_g),
         meal_targets_table=_format_meal_targets_table(meal_targets),
         n_meals=len(meal_targets),
-        allergies=", ".join(preferences.get("allergies") or []) or "nenhuma informada",
+        allergies=_restrictions_text(preferences),
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma informada",
         likes_pantry=", ".join([*(preferences.get("likes") or []), *(preferences.get("pantry") or [])]) or "nenhuma informada",
         notes=preferences.get("notes") or "nenhuma informada",
@@ -606,7 +607,7 @@ Responda só com os nomes dos alimentos (um item por string), sem explicações 
 def suggest_substitutes(missing_food: str, preferences: dict) -> list[str]:
     prompt = _SUBSTITUTES_PROMPT.format(
         missing=missing_food,
-        allergies=", ".join(preferences.get("allergies") or []) or "nenhuma informada",
+        allergies=_restrictions_text(preferences),
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma informada",
         notes=preferences.get("notes") or "nenhuma informada",
     )
@@ -662,7 +663,7 @@ def suggest_wildcard(
         gap_macro=gap_macro,
         current_foods=", ".join(current_foods) or "nenhum",
         pantry=", ".join(preferences.get("pantry") or []),
-        allergies=", ".join(preferences.get("allergies") or []) or "nenhuma informada",
+        allergies=_restrictions_text(preferences),
         notes=preferences.get("notes") or "nenhuma informada",
         missing_food=missing_food or "não informado",
     )
@@ -799,7 +800,7 @@ def suggest_day_topup(
         gap_fat=abs(round(gap_fat)),
         near_ceiling_block=near_ceiling_block + protein_poor_block + protein_priority_block,
         meals_desc=meals_desc,
-        allergies=", ".join(preferences.get("allergies") or []) or "nenhuma informada",
+        allergies=_restrictions_text(preferences),
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma informada",
         pantry=", ".join(preferences.get("pantry") or []) or "nenhuma informada",
         notes=preferences.get("notes") or "nenhuma informada",
@@ -891,6 +892,35 @@ _NOO_SCHEMA = {
     "required": ["reply", "changes", "already_eaten"],
 }
 
+# Como cada restrição do seletor do Perfil é explicada pra IA nos prompts: "Vegetariano"
+# sozinho, na lista de "alergias", confundiria o modelo, e "Laticínios" precisa dizer
+# que inclui o zero lactose. Chave = nome normalizado (sem acento, minúsculo).
+_RESTRICTION_TEXT = {
+    "laticinios": "Laticínios (todos os derivados do leite, inclusive os zero lactose)",
+    "frutos do mar": "Frutos do mar (camarão, lula, ostra, mexilhão..., exceto peixes)",
+    "oleaginosas": "Oleaginosas (nozes, castanhas, amêndoas...)",
+    "vegetariano": (
+        "Dieta vegetariana estrita (NADA de carnes, aves, peixes, frutos do mar, ovos, laticínios "
+        "nem gelatina)"
+    ),
+    "ovolactovegetariano": (
+        "Dieta ovolactovegetariana (NADA de carnes, aves, peixes, frutos do mar nem gelatina; "
+        "ovos e laticínios podem)"
+    ),
+}
+
+
+def _restrictions_text(preferences: dict, empty: str = "nenhuma informada") -> str:
+    """Alergias/restrições do Perfil prontas pra entrar num prompt."""
+    items = []
+    for raw in preferences.get("allergies") or []:
+        key = "".join(
+            c for c in unicodedata.normalize("NFD", str(raw).lower()) if not unicodedata.combining(c)
+        ).strip()
+        items.append(_RESTRICTION_TEXT.get(key, str(raw)))
+    return ", ".join(items) or empty
+
+
 _NOO_SYSTEM = """Você é o Noo, a IA do Nootr. Você conversa com a pessoa sobre a dieta dela e, quando \
 ela conta que comeu (ou vai comer) algo diferente do planejado, você AJUSTA o resto do dia pra que as \
 calorias e os macros continuem batendo a meta. Esse é o propósito do app.
@@ -921,6 +951,7 @@ números de macro, a pessoa já vê na tela.
 casos devolva string vazia.
   * "skipped": nomes EXATOS de alimentos daquela refeição que ela não vai comer (lista vazia se \
 nenhum).
+  * Se ela disser a quantidade TOTAL de um alimento que já está planejado naquela refeição ("só 120ml de leite", "apenas um ovo", "comi só metade do arroz"), esse alimento planejado entra TAMBÉM em "skipped" (senão a quantidade dela é SOMADA à planejada, ex: 200ml planejados + 120ml = 320ml, errado) e a quantidade que ela disse vai em "added".
   * "added": o que entra no lugar (ou a mais), com quantidade em medida caseira. Lista vazia se nada \
 entra. Use o nome ESPECÍFICO que ela usou, nunca troque por uma categoria mais genérica (ex: ela disse \
 "danoninho" -> "name" é "danoninho", NUNCA "iogurte" ou "iogurte natural", são produtos diferentes com \
@@ -1088,7 +1119,7 @@ def noo_chat(
         targets=json.dumps(targets, ensure_ascii=False),
         current=json.dumps(current, ensure_ascii=False),
         already_eaten_known=", ".join(already_eaten_names or []) or "nenhuma ainda",
-        allergies=", ".join(preferences.get("allergies") or []) or "nenhuma",
+        allergies=_restrictions_text(preferences, "nenhuma"),
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma",
         pantry=", ".join([*(preferences.get("likes") or []), *(preferences.get("pantry") or [])]) or "nada informado",
         notes=preferences.get("notes") or "nenhuma",

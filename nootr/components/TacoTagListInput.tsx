@@ -9,10 +9,10 @@ interface SelectedFood {
   display_name: string;
 }
 
-/** Igual ao TagListInput, mas os itens vêm de uma busca na base TACO (autocomplete)
- * em vez de texto livre, garante que a preferência é um alimento real, com id, que o
- * matching consegue usar como desempate (ex: "banana" na dieta + "Banana, nanica" aqui).
- * Usado em Perfil e no onboarding. */
+/** Lista de alimentos escolhidos por busca na base TACO (autocomplete), em vez de
+ * texto livre: garante que a preferência é um alimento real, com id, que o matching
+ * consegue usar como desempate (ex: "banana" na dieta + "Banana, nanica" aqui) e como
+ * bloqueio (aversão). Usado em Perfil e no onboarding. */
 export function TacoTagListInput({
   token,
   label,
@@ -122,15 +122,12 @@ export function TacoTagListInput({
   return (
     <div ref={boxRef} className="relative">
       <label className="label-caps">{label}</label>
-      <p className="text-xs text-nootr-faint">{hint}</p>
-      <p className="mb-1.5 text-xs text-nootr-faint">
-        *Após escrever o nome do alimento, pode demorar alguns segundos para aparecer a lista.
-      </p>
+      <p className="mb-1.5 text-xs text-nootr-faint">{hint}</p>
       <input
         className="input-field"
         value={query}
         onChange={(e) => setQuery(e.target.value)}
-        placeholder="Buscar alimento"
+        placeholder="Buscar alimento (pode demorar alguns segundos)"
       />
       {open && (
         <div className="absolute z-10 mt-1 max-h-64 w-full overflow-y-auto rounded-xl bg-nootr-coal shadow-[0_20px_50px_-12px_rgba(0,0,0,0.8)]">
@@ -143,7 +140,7 @@ export function TacoTagListInput({
               key={r.taco_id ?? r.full_name}
               type="button"
               onClick={() => addItem(r)}
-              className="block w-full px-3 py-2 text-left text-sm text-nootr-cream transition-colors hover:bg-nootr-line/40"
+              className="block w-full px-3 py-2 text-left text-sm text-nootr-white transition-colors hover:bg-nootr-line/40"
             >
               {r.name}
             </button>
@@ -158,13 +155,13 @@ export function TacoTagListInput({
           {selected.map((item, i) => (
             <span
               key={`${item.full_name}-${i}`}
-              className="flex items-center gap-1.5 rounded-full bg-nootr-black px-3 py-1 text-xs text-nootr-cream"
+              className="flex items-center gap-1.5 rounded-full bg-nootr-black px-3 py-1 text-xs text-nootr-white"
             >
               {item.display_name}
               <button
                 type="button"
                 onClick={() => removeItem(i)}
-                className="text-nootr-faint hover:text-nootr-bordoSoft"
+                className="text-nootr-faint hover:text-nootr-orangeSoft"
                 aria-label={`Remover ${item.display_name}`}
               >
                 ×

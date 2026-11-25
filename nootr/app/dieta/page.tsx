@@ -109,14 +109,14 @@ function DietaContent({ token }: { token: string }) {
           </div>
         )}
         {error && (
-          <p className="rounded-xl bg-nootr-wine/40 p-4 text-sm text-nootr-bordoSoft">
+          <p className="rounded-xl bg-nootr-ember/40 p-4 text-sm text-nootr-orangeSoft">
             {error}
           </p>
         )}
 
         {!loading && !diet && needsSetup && hasPendingReview && mode === "view" && (
           <div className="card">
-            <p className="font-display text-2xl text-nootr-cream">Sua dieta está a caminho</p>
+            <p className="font-display text-2xl text-nootr-white">Sua dieta está a caminho</p>
             <p className="mt-2 text-sm text-nootr-muted">
               Sua dieta já foi gerada pelo Nootr e está aguardando revisão de um nutricionista parceiro.
               Você receberá em até 24h.
@@ -141,7 +141,7 @@ function DietaContent({ token }: { token: string }) {
                 onClick={() => setTab("today")}
                 className={`px-3.5 py-2.5 text-sm font-medium transition ${
                   tab === "today"
-                    ? "border-b-2 border-nootr-bordo text-nootr-cream"
+                    ? "border-b-2 border-nootr-orange text-nootr-white"
                     : "text-nootr-faint hover:text-nootr-muted"
                 }`}
               >
@@ -151,7 +151,7 @@ function DietaContent({ token }: { token: string }) {
                 onClick={() => setTab("original")}
                 className={`px-3.5 py-2.5 text-sm font-medium transition ${
                   tab === "original"
-                    ? "border-b-2 border-nootr-bordo text-nootr-cream"
+                    ? "border-b-2 border-nootr-orange text-nootr-white"
                     : "text-nootr-faint hover:text-nootr-muted"
                 }`}
               >

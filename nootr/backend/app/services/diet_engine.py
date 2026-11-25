@@ -697,15 +697,16 @@ def is_low_density_food(f: dict) -> bool:
     return _is_low_density(f)
 
 
-_CALORIE_TOLERANCE_PCT = 0.02  # o dia nunca pode fechar mais de 2% longe da meta
-_CALORIE_TOLERANCE_MIN_KCAL = 10.0  # abaixo de ~10 kcal a diferença é ruído, não vale mexer mais
+_CALORIE_TOLERANCE_KCAL = 10.0  # o dia nunca pode fechar mais de 10 kcal longe da meta
 
 
 def calorie_tolerance(target_calories: float) -> float:
-    """Máximo aceitável de diferença entre o dia e a meta de calorias: 2%,
-    ou 10 kcal, o que for maior. Usado tanto aqui (ver `_enforce_calorie_tolerance`)
-    quanto pelas rotas pra decidir se vale a pena pedir um top-up à IA."""
-    return max(_CALORIE_TOLERANCE_MIN_KCAL, target_calories * _CALORIE_TOLERANCE_PCT)
+    """Máximo aceitável de diferença entre o dia e a meta de calorias: 10 kcal,
+    pra cima e pra baixo, qualquer que seja a meta (antes era 2%, que numa meta
+    de 2.600 kcal deixava passar ~52 kcal). Usado tanto aqui (ver
+    `_enforce_calorie_tolerance`) quanto pelas rotas pra decidir se vale a pena
+    pedir um top-up à IA. O argumento fica pra não mudar quem já chama."""
+    return _CALORIE_TOLERANCE_KCAL
 
 
 def _enforce_calorie_tolerance(
@@ -713,8 +714,8 @@ def _enforce_calorie_tolerance(
     protein_or_fat_capped: bool = False,
 ) -> bool:
     """
-    Última rede de segurança: o dia SEMPRE tem que fechar dentro de 2% da
-    meta de calorias (ou 10 kcal, o que for maior). O `_cap_total_growth`
+    Última rede de segurança: o dia SEMPRE tem que fechar dentro da tolerância de
+    calorias (`calorie_tolerance`, 10 kcal). O `_cap_total_growth`
     protege contra porção irreal, mas podia deixar sobrar uma diferença
     grande sem ninguém cobrir depois, e "meta imperfeita" não é aceitável
     aqui, diferente do piso de proteína (`_apply_floor_pass`), que é
@@ -986,6 +987,177 @@ def _rebalance(
 
     adjusted = [adjusted_by_id.get(m["id"], m) if m["id"] in adjustable_ids else m for m in meals]
     return adjusted, True, had_adjustable, near_ceiling, protein_poor_meals
+
+
+# Desvio máximo aceito no total do dia, pra cima e pra baixo, em proteína e em
+# gordura (gramas). Calorias têm a própria tolerância (`calorie_tolerance`).
+MACRO_TOLERANCE_G = 2.0
+
+
+def _solve_box_least_squares(
+    columns: list[tuple[float, float, float]], bounds: list[tuple[float, float]],
+    gaps: tuple[float, float, float], scales: tuple[float, float, float],
+) -> list[float]:
+    """Variação de gramas `x_i` (dentro de `bounds`) de cada alimento que
+    minimiza o erro restante nas 3 metas (calorias, proteína, gordura), cada
+    erro dividido pela própria tolerância, então 2g de gordura pesam como
+    10 kcal. `columns[i]` = (kcal, proteína, gordura) POR GRAMA do alimento i;
+    `gaps` = quanto falta em cada meta. Descida por coordenadas, com uma
+    penalidade mínima pra não mexer em alimento à toa quando já fecha."""
+    n = len(columns)
+    x = [0.0] * n
+    err = list(gaps)
+    reg = [1e-3 / max(hi - lo, 1.0) ** 2 for lo, hi in bounds]
+    for _ in range(400):
+        biggest = 0.0
+        for i in range(n):
+            col = columns[i]
+            num = sum(col[k] * (err[k] + x[i] * col[k]) / scales[k] ** 2 for k in range(3))
+            den = sum(col[k] ** 2 / scales[k] ** 2 for k in range(3)) + reg[i]
+            new = min(max(num / den, bounds[i][0]), bounds[i][1])
+            delta = new - x[i]
+            if delta:
+                for k in range(3):
+                    err[k] -= delta * col[k]
+                x[i] = new
+                biggest = max(biggest, abs(delta))
+        if biggest < 1e-3:
+            break
+    return x
+
+
+def tighten_macros(result: dict, original_meals: list[dict] | None = None) -> bool:
+    """
+    Fecha o dia dentro da tolerância nas 3 metas ao mesmo tempo: calorias
+    (`calorie_tolerance`, 10 kcal) e proteína e gordura (`MACRO_TOLERANCE_G`,
+    2 g), pra cima e pra baixo, reescalando porções das refeições ajustáveis.
+
+    Resolve as 3 metas JUNTAS (`_solve_box_least_squares`), não grupo por
+    grupo: gordura sobrando com proteína faltando só fecha encolhendo o
+    alimento proteico MAIS gorduroso (ovo) e crescendo o mais magro (frango),
+    e um solve por grupo nunca enxerga essa troca. Respeita o mesmo piso e teto
+    de porção do rebalanceamento (_MIN_FACTOR/_MAX_FACTOR sobre a porção
+    original do dia). Refaz até 3 vezes porque porção com unidade inteira
+    (ovo, fatia) arredonda.
+
+    Último recurso: se mesmo com todas as porções no piso/teto o dia ainda
+    fica fora da tolerância, tenta TIRAR um alimento inteiro de uma refeição
+    ajustável (o que fecha melhor, no máximo um por ajuste, nunca o único da
+    refeição) e reescalar o resto. O que foi tirado fica em
+    `result["removed_for_macros"]` pra a resposta contar a quem pediu.
+
+    Só aceita o resultado se o erro total (em tolerâncias) diminuiu e as
+    calorias não pioraram além da tolerância. Muda `result` in-place, devolve
+    True se mudou algo.
+    """
+    adjustable = set(result.get("adjustable_meal_ids") or [])
+    if not adjustable:
+        return False
+    tgt = result["targets"]
+    full = result["adjusted_meals"]
+    start = {m["id"]: {**m, "foods": list(m["foods"])} for m in full if m["id"] in adjustable}
+    source = _extend_baseline_with_untracked(original_meals, full) if original_meals is not None else full
+    baseline_by_id = {m["id"]: {f["name"]: f.get("grams") or 0 for f in m["foods"]} for m in source}
+    # Só alimento da dieta ORIGINAL do dia pode ser tirado inteiro: o que a
+    # pessoa disse que comeu hoje (ou o Noo adicionou) entra em `source` via
+    # `_extend_baseline_with_untracked`, mas apagar isso desfaria o que ela
+    # acabou de registrar.
+    planned_names = {
+        m["id"]: {f["name"] for f in m["foods"]} for m in (original_meals if original_meals is not None else full)
+    }
+    # piso de 1 só pra divisão segura (a tolerância pode vir zerada em teste)
+    scales = (max(calorie_tolerance(tgt["calories"]), 1.0), MACRO_TOLERANCE_G, MACRO_TOLERANCE_G)
+
+    def gaps(state: dict[str, dict]) -> tuple[float, float, float]:
+        totals = [0.0, 0.0, 0.0]
+        for m in full:
+            for f in state.get(m["id"], m)["foods"]:
+                totals[0] += f["calories"]
+                totals[1] += f["protein_g"]
+                totals[2] += f["fat_g"]
+        return (tgt["calories"] - totals[0], tgt["protein_g"] - totals[1], tgt["fat_g"] - totals[2])
+
+    def outside(g: tuple[float, float, float]) -> bool:
+        return any(abs(g[k]) > scales[k] for k in range(3))
+
+    def cost(g: tuple[float, float, float]) -> float:
+        return sum((g[k] / scales[k]) ** 2 for k in range(3))
+
+    def fit(state: dict[str, dict]) -> dict[str, dict]:
+        """Até 3 passadas do solve conjunto sobre uma CÓPIA de `state`."""
+        state = {mid: {**m, "foods": list(m["foods"])} for mid, m in state.items()}
+        for _ in range(3):
+            current = gaps(state)
+            if not outside(current):
+                break
+            slots, columns, bounds = [], [], []
+            for mid, meal in state.items():
+                originals = baseline_by_id.get(mid, {})
+                for i, food in enumerate(meal["foods"]):
+                    grams = food.get("grams")
+                    if not grams or _is_low_density(food):
+                        continue
+                    original = originals.get(food["name"]) or grams
+                    lo = min(0.0, original * _MIN_FACTOR - grams)
+                    hi = max(0.0, original * _MAX_FACTOR - grams)
+                    if hi - lo < 0.5:
+                        continue
+                    slots.append((mid, i))
+                    columns.append((food["calories"] / grams, food["protein_g"] / grams, food["fat_g"] / grams))
+                    bounds.append((lo, hi))
+            if not slots:
+                break
+            deltas = _solve_box_least_squares(columns, bounds, current, scales)
+            moved = False
+            for (mid, i), delta in zip(slots, deltas):
+                if abs(delta) < 0.5:
+                    continue
+                food = state[mid]["foods"][i]
+                scaled = _scale_food(food, (food["grams"] + delta) / food["grams"])
+                if scaled["grams"] != food["grams"]:
+                    state[mid]["foods"][i] = scaled
+                    moved = True
+            if not moved:
+                break
+        return state
+
+    before = gaps(start)
+    if not outside(before):
+        return False
+
+    best = fit(start)
+    removed: list[dict] = []
+    if outside(gaps(best)):
+        best_cost = cost(gaps(best))
+        for mid, meal in start.items():
+            if len(meal["foods"]) < 2:
+                continue
+            for i, food in enumerate(meal["foods"]):
+                if not food.get("grams") or _is_low_density(food) or food["name"] not in planned_names.get(mid, set()):
+                    continue
+                trial = {k: {**m, "foods": list(m["foods"])} for k, m in start.items()}
+                del trial[mid]["foods"][i]
+                trial = fit(trial)
+                trial_cost = cost(gaps(trial))
+                if trial_cost < best_cost and not outside(gaps(trial)):
+                    best, best_cost, removed = trial, trial_cost, [{"meal": meal["name"], "food": food["name"]}]
+
+    after = gaps(best)
+    if cost(after) >= cost(before):
+        return False
+    if abs(after[0]) > scales[0] and abs(after[0]) > abs(before[0]):
+        return False
+
+    new_meals = [best.get(m["id"], m) for m in full]
+    totals = _day_macros(new_meals)
+    result["adjusted_meals"] = new_meals
+    result["macros_after"] = totals
+    result["remaining_calories"] = round(tgt["calories"] - totals["calories"])
+    result["remaining_protein_g"] = round(tgt["protein_g"] - totals["protein_g"])
+    result["remaining_fat_g"] = round(tgt["fat_g"] - totals["fat_g"])
+    if removed:
+        result["removed_for_macros"] = [*(result.get("removed_for_macros") or []), *removed]
+    return True
 
 
 def day_macros(meals: list[dict]) -> dict:

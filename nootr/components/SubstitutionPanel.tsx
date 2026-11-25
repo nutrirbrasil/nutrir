@@ -26,9 +26,9 @@ function PantryMatchCard({ match, onAdd }: { match: PantryMatch; onAdd: () => vo
     <button
       type="button"
       onClick={onAdd}
-      className="rounded-lg bg-nootr-black px-3 py-2.5 text-left transition-colors hover:bg-nootr-wine/30"
+      className="rounded-lg bg-nootr-black px-3 py-2.5 text-left transition-colors hover:bg-nootr-ember/30"
     >
-      <p className="text-sm text-nootr-cream">{match.name}</p>
+      <p className="text-sm text-nootr-white">{match.name}</p>
       <p className="mt-0.5 text-xs text-nootr-faint">
         {Math.round(match.calories)} kcal · P{Math.round(match.protein_g)}g · C{Math.round(match.carbs_g)}g · G{Math.round(match.fat_g)}g
       </p>
@@ -76,12 +76,12 @@ function joinNames(names: string[]): string {
   return `${names.slice(0, -1).join(", ")} e ${names[names.length - 1]}`;
 }
 
-// O símbolo carrega o mesmo significado da cor: quem não distingue bordô de
+// O símbolo carrega o mesmo significado da cor: quem não distingue laranja de
 // cinza (ou lê em preto e branco) continua sabendo o que subiu e o que desceu.
 const CHANGE_TAGS: Record<MealChangeKind, { label: string; symbol: string; className: string }> = {
-  increased: { label: "aumentou", symbol: "↑", className: "text-nootr-bordoSoft" },
+  increased: { label: "aumentou", symbol: "↑", className: "text-nootr-orangeSoft" },
   decreased: { label: "diminuiu", symbol: "↓", className: "text-nootr-muted" },
-  added: { label: "novo", symbol: "+", className: "text-nootr-bordoSoft" },
+  added: { label: "novo", symbol: "+", className: "text-nootr-orangeSoft" },
   removed: { label: "removido", symbol: "−", className: "text-nootr-faint" },
 };
 
@@ -111,8 +111,8 @@ function AssistantBubble({ children }: { children: React.ReactNode }) {
 function UserBubble({ children }: { children: React.ReactNode }) {
   return (
     <div className="flex justify-end">
-      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-bordo/90 px-3.5 py-2">
-        <p className="text-sm text-nootr-cream">{children}</p>
+      <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-orange/90 px-3.5 py-2">
+        <p className="text-sm text-nootr-white">{children}</p>
       </div>
     </div>
   );
@@ -136,7 +136,7 @@ function SingleChecklist<T>({
           key={getId(item)}
           type="button"
           onClick={() => onSelect(getId(item))}
-          className="flex w-full items-center gap-2.5 rounded-lg bg-nootr-wine/20 px-3 py-2 text-left text-sm text-nootr-cream transition-colors hover:bg-nootr-wine/40"
+          className="flex w-full items-center gap-2.5 rounded-lg bg-nootr-ember/20 px-3 py-2 text-left text-sm text-nootr-white transition-colors hover:bg-nootr-ember/40"
         >
           <span className="min-w-0 flex-1">{getLabel(item)}</span>
           {getSub && <span className="shrink-0 text-xs text-nootr-faint">{getSub(item)}</span>}
@@ -356,7 +356,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
   if (meals.length === 0) {
     return (
       <div className="card mx-auto max-w-md text-center">
-        <p className="font-display text-2xl text-nootr-cream">Sua dieta ainda está vazia</p>
+        <p className="font-display text-2xl text-nootr-white">Sua dieta ainda está vazia</p>
         <p className="mt-2 text-sm text-nootr-muted">
           Para registrar substituições, primeiro monte sua dieta base.
         </p>
@@ -377,12 +377,12 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
             onClick={() => switchAction(c.id)}
             className="group card card-hover relative overflow-hidden text-center"
           >
-            <p className="text-lg font-semibold uppercase tracking-caps text-nootr-bordo">
+            <p className="text-lg font-semibold uppercase tracking-caps text-nootr-orange">
               {c.tag}
             </p>
-            <h3 className="mt-2 text-[15px] font-semibold text-nootr-cream">{ACTION_LABELS[c.id]}</h3>
+            <h3 className="mt-2 text-[15px] font-semibold text-nootr-white">{ACTION_LABELS[c.id]}</h3>
             <p className="mt-1.5 text-sm leading-relaxed text-nootr-muted">{c.desc}</p>
-            <span className="mt-4 inline-block text-xs font-medium text-nootr-bordoSoft opacity-0 transition-opacity group-hover:opacity-100">
+            <span className="mt-4 inline-block text-xs font-medium text-nootr-orangeSoft opacity-0 transition-opacity group-hover:opacity-100">
               Começar →
             </span>
           </button>
@@ -401,11 +401,11 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
     <div className="grid gap-8 lg:grid-cols-2">
       <div className="card space-y-3">
         <div className="flex items-center justify-between gap-3">
-          <p className="text-sm font-semibold text-nootr-cream">{ACTION_LABELS[action]}</p>
+          <p className="text-sm font-semibold text-nootr-white">{ACTION_LABELS[action]}</p>
           <button
             type="button"
             onClick={() => switchAction(null)}
-            className="text-xs text-nootr-muted transition-colors hover:text-nootr-bordoSoft"
+            className="text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
           >
             ← escolher outra ação
           </button>
@@ -415,7 +415,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
             uma refeição futura, com outras no meio ainda por vir). */}
         {action === "will_eat_different" && meals.length > 1 && !mealId && (
           <AssistantBubble>
-            <p className="text-sm leading-relaxed text-nootr-cream">Quais refeições você já fez hoje?</p>
+            <p className="text-sm leading-relaxed text-nootr-white">Quais refeições você já fez hoje?</p>
             <p className="mt-1 text-xs text-nootr-faint">
               Usamos isso pra saber quais refeições ainda podem ser ajustadas, pode corrigir se o palpite
               estiver errado.
@@ -437,7 +437,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
 
         {/* Balão 1: qual refeição */}
         <AssistantBubble>
-          <p className="text-sm leading-relaxed text-nootr-cream">{MEAL_QUESTION[action]}</p>
+          <p className="text-sm leading-relaxed text-nootr-white">{MEAL_QUESTION[action]}</p>
           {!mealId && (
             <SingleChecklist
               items={meals}
@@ -454,7 +454,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
             <button
               type="button"
               onClick={() => selectMeal("")}
-              className="ml-1.5 text-xs text-nootr-cream/70 underline-offset-2 hover:underline"
+              className="ml-1.5 text-xs text-nootr-white/70 underline-offset-2 hover:underline"
             >
               trocar
             </button>
@@ -465,7 +465,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
         {selectedMeal && (
           <>
             <AssistantBubble>
-              <p className="text-sm leading-relaxed text-nootr-cream">{FOOD_QUESTION[action]}</p>
+              <p className="text-sm leading-relaxed text-nootr-white">{FOOD_QUESTION[action]}</p>
               {!foodStepConfirmed &&
                 (action === "missing_food" ? (
                   <SingleChecklist
@@ -490,15 +490,15 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                         return (
                           <label
                             key={f.name}
-                            className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-nootr-wine/20 px-3 py-2 text-sm"
+                            className="flex cursor-pointer items-center gap-2.5 rounded-lg bg-nootr-ember/20 px-3 py-2 text-sm"
                           >
                             <input
                               type="checkbox"
                               checked={!skipped}
                               onChange={() => toggleSkipped(f.name)}
-                              className="h-4 w-4 accent-nootr-bordo"
+                              className="h-4 w-4 accent-nootr-orange"
                             />
-                            <span className={skipped ? "text-nootr-faint line-through" : "text-nootr-cream"}>
+                            <span className={skipped ? "text-nootr-faint line-through" : "text-nootr-white"}>
                               {f.name}
                             </span>
                             <span className="ml-auto shrink-0 text-xs text-nootr-faint">
@@ -530,7 +530,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                         setMissingFoodName("");
                         setFoodStepConfirmed(false);
                       }}
-                      className="ml-1.5 text-xs text-nootr-cream/70 underline-offset-2 hover:underline"
+                      className="ml-1.5 text-xs text-nootr-white/70 underline-offset-2 hover:underline"
                     >
                       trocar
                     </button>
@@ -545,7 +545,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                     <button
                       type="button"
                       onClick={() => setFoodStepConfirmed(false)}
-                      className="ml-1.5 text-xs text-nootr-cream/70 underline-offset-2 hover:underline"
+                      className="ml-1.5 text-xs text-nootr-white/70 underline-offset-2 hover:underline"
                     >
                       trocar
                     </button>
@@ -559,7 +559,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
         {/* Balão 3: o que entra no lugar */}
         {foodStepConfirmed && (
           <AssistantBubble>
-            <p className="text-sm leading-relaxed text-nootr-cream">{ADDED_QUESTION[action]}</p>
+            <p className="text-sm leading-relaxed text-nootr-white">{ADDED_QUESTION[action]}</p>
 
             {action === "missing_food" && (
               <div className="mt-3 space-y-3">
@@ -612,7 +612,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
 
                 {showAddNew && (
                   <div className="rounded-xl bg-nootr-black/40 p-3">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-caps text-nootr-bordoSoft">
+                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-caps text-nootr-orangeSoft">
                       Adicionar à despensa
                     </p>
                     <FoodAdder token={token} onAdd={handleAddNewFood} />
@@ -640,7 +640,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
             </div>
 
             {swapSummary && (
-              <p className="mt-3 rounded-xl bg-nootr-wine/20 px-3.5 py-3 text-sm leading-relaxed text-nootr-cream">
+              <p className="mt-3 rounded-xl bg-nootr-ember/20 px-3.5 py-3 text-sm leading-relaxed text-nootr-white">
                 {swapSummary}
               </p>
             )}
@@ -656,7 +656,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
           </AssistantBubble>
         )}
 
-        {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
+        {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
       </div>
 
       <div className="card h-fit lg:sticky lg:top-24">
@@ -668,11 +668,11 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
         ) : (
           <div className="rise-in mt-4 space-y-5">
             {result.wildcard_added && (
-              <div className="rounded-xl bg-nootr-wine/40 p-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-bordoSoft">
+              <div className="rounded-xl bg-nootr-ember/40 p-4">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-orangeSoft">
                   Coringa da despensa
                 </p>
-                <p className="text-sm leading-relaxed text-nootr-cream">
+                <p className="text-sm leading-relaxed text-nootr-white">
                   Também adicionamos <strong>{result.wildcard_added}</strong>, estava faltando na refeição e você
                   tem esse item em casa.
                 </p>
@@ -680,11 +680,11 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
             )}
 
             {result.topup_applied && result.topup_applied.length > 0 && (
-              <div className="rounded-xl bg-nootr-wine/40 p-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-bordoSoft">
+              <div className="rounded-xl bg-nootr-ember/40 p-4">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-orangeSoft">
                   Ajuste extra
                 </p>
-                <div className="space-y-1 text-sm leading-relaxed text-nootr-cream">
+                <div className="space-y-1 text-sm leading-relaxed text-nootr-white">
                   {result.topup_applied.map((change, i) => (
                     <p key={i}>
                       <strong>{change.meal_name}</strong>: adicionamos{" "}
@@ -698,14 +698,14 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
 
             {/* Explicação da IA */}
             {result.ai_explanation ? (
-              <div className="rounded-xl bg-nootr-wine/40 p-4">
-                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-bordoSoft">
+              <div className="rounded-xl bg-nootr-ember/40 p-4">
+                <p className="mb-1 text-[11px] font-semibold uppercase tracking-caps text-nootr-orangeSoft">
                   Explicação
                 </p>
-                <p className="text-sm leading-relaxed text-nootr-cream">{result.ai_explanation}</p>
+                <p className="text-sm leading-relaxed text-nootr-white">{result.ai_explanation}</p>
               </div>
             ) : (
-              <p className="text-sm leading-relaxed text-nootr-cream">{result.suggestion}</p>
+              <p className="text-sm leading-relaxed text-nootr-white">{result.suggestion}</p>
             )}
 
             {/* Desfazer: o ajuste já foi gravado no plano do dia, então sem
@@ -716,7 +716,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                 type="button"
                 onClick={handleUndo}
                 disabled={undoing}
-                className="w-full text-center text-xs text-nootr-faint underline-offset-4 transition-colors hover:text-nootr-bordoSoft hover:underline disabled:opacity-60"
+                className="w-full text-center text-xs text-nootr-faint underline-offset-4 transition-colors hover:text-nootr-orangeSoft hover:underline disabled:opacity-60"
               >
                 {undoing ? "Desfazendo…" : "↺ Desfazer este ajuste"}
               </button>
@@ -739,7 +739,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                       <th className="px-3 py-2 text-right font-semibold">Depois</th>
                     </tr>
                   </thead>
-                  <tbody className="text-nootr-cream">
+                  <tbody className="text-nootr-white">
                     <MacroRow label="Calorias" unit="kcal" before={result.macros_before.calories} after={result.macros_after.calories} />
                     <MacroRow label="Proteína" unit="g" before={result.macros_before.protein_g} after={result.macros_after.protein_g} pctBefore={result.macros_before.protein_pct} pctAfter={result.macros_after.protein_pct} />
                     <MacroRow label="Carboidrato" unit="g" before={result.macros_before.carbs_g} after={result.macros_after.carbs_g} pctBefore={result.macros_before.carbs_pct} pctAfter={result.macros_after.carbs_pct} />
@@ -761,7 +761,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                   return (
                     <div key={meal.id} className="rounded-lg bg-nootr-black/30 px-3.5 py-2.5">
                       <div className="flex justify-between text-sm">
-                        <p className="font-medium text-nootr-cream">{meal.name}</p>
+                        <p className="font-medium text-nootr-white">{meal.name}</p>
                         <p className="text-nootr-faint">{meal.time}</p>
                       </div>
                       <ul className="mt-1.5 space-y-1">
@@ -769,7 +769,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                           const ch = changeOf(f.name);
                           return (
                             <li key={`${f.name}-${j}`} className="flex items-baseline justify-between gap-3 text-xs">
-                              <span className="min-w-0 text-nootr-cream">
+                              <span className="min-w-0 text-nootr-white">
                                 {f.name}
                                 {ch && <ChangeTag kind={ch.kind} />}
                               </span>
@@ -827,7 +827,7 @@ function MacroRow({
         {unit}
         {pctBefore != null && <span className="ml-1 text-[10px]">({pctBefore}%)</span>}
       </td>
-      <td className={`px-3 py-2 text-right tabular-nums ${changed ? "text-nootr-bordoSoft" : "text-nootr-cream"}`}>
+      <td className={`px-3 py-2 text-right tabular-nums ${changed ? "text-nootr-orangeSoft" : "text-nootr-white"}`}>
         {Math.round(after)}
         {unit}
         {pctAfter != null && <span className="ml-1 text-[10px]">({pctAfter}%)</span>}
