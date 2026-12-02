@@ -1,13 +1,14 @@
 "use client";
 
-import { useCallback, useEffect, useState } from "react";
-import { SkeletonPage } from "@/components/Skeleton";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Image from "next/image";
+import { NooLoader } from "@/components/Loaders";
 import { NooChat } from "@/components/NooChat";
 import { SubstitutionPanel } from "@/components/SubstitutionPanel";
 import { RequireAuth } from "@/components/RequireAuth";
 import { PageHeader } from "@/components/PageHeader";
 import { nootrApi } from "@/lib/api";
-import type { Meal } from "@/lib/types";
+import type { Meal, NooConversation } from "@/lib/types";
 
 function SubstituirContent({ token }: { token: string }) {
   const [meals, setMeals] = useState<Meal[]>([]);
@@ -16,6 +17,17 @@ function SubstituirContent({ token }: { token: string }) {
   // faz sentido como sugestão de "não comi X", ver NooChat.buildSuggestions.
   const [originalMeals, setOriginalMeals] = useState<Meal[]>([]);
   const [loading, setLoading] = useState(true);
+  const [preloaded, setPreloaded] = useState<{ token: string; conversation: NooConversation }>();
+
+  const manualRef = useRef<HTMLDivElement>(null);
+  // Sobe a cada uso de IA no ajuste manual, pro contador do Noo acompanhar.
+  const [manualUses, setManualUses] = useState(0);
+
+  // Quem chega por um dos 3 cartões da Homepage cai direto na função escolhida.
+  useEffect(() => {
+    if (loading || !new URLSearchParams(window.location.search).has("acao")) return;
+    manualRef.current?.scrollIntoView({ block: "start" });
+  }, [loading]);
 
   const load = useCallback(
     () =>
@@ -33,40 +45,55 @@ function SubstituirContent({ token }: { token: string }) {
 
   useEffect(() => {
     let active = true;
-    load().finally(() => active && setLoading(false));
+    // A conversa vem junto, pra tela de espera cobrir as duas coisas. Se ela
+    // falhar, o próprio chat tenta de novo e avisa.
+    const conversation = nootrApi.noo
+      .getConversation(token)
+      .then((c) => active && setPreloaded({ token, conversation: c }))
+      .catch(() => {});
+    Promise.all([load(), conversation]).finally(() => active && setLoading(false));
     return () => {
       active = false;
     };
-  }, [load]);
+  }, [load, token]);
+
+  if (loading) return <NooLoader />;
 
   return (
     <div>
       <PageHeader
-        icon="swap"
+        compact
+        badge={<Image src="/noo-icon.png" alt="" width={56} height={56} className="h-11 w-11 sm:h-14 sm:w-14" />}
         title="Noo"
         subtitle="Comeu ou vai comer algo fora do plano, ou está sem um alimento? O Nootr ajusta o resto do dia."
       />
-      <div className="mt-10 space-y-6">
-        {loading ? (
-          <SkeletonPage cards={2} />
-        ) : (
-          <>
-            {/* Recarrega a dieta quando o Noo aplica alguma mudança, pro
-                painel manual (que trabalha em cima das refeições de hoje)
-                não continuar com a versão antiga. */}
-            <NooChat token={token} onApplied={load} meals={originalMeals} currentMeals={meals} />
+      <div className="mt-4 space-y-6 sm:mt-10">
+        {/* Recarrega a dieta quando o Noo aplica alguma mudança, pro painel
+            manual (que trabalha em cima das refeições de hoje) não continuar
+            com a versão antiga. */}
+        <NooChat
+          token={token}
+          preloaded={preloaded}
+          onApplied={load}
+          meals={originalMeals}
+          currentMeals={meals}
+          usageVersion={manualUses}
+        />
 
-            <div>
-              <p className="label-caps mb-4">Ajuste manual</p>
-              <SubstitutionPanel token={token} meals={meals} />
-            </div>
-          </>
-        )}
+        <div ref={manualRef} className="scroll-mt-24">
+          <p className="label-caps mb-1">Ajuste manual</p>
+          <p className="mb-4 text-xs text-nootr-faint">
+            Cada ajuste ou busca de opções conta no mesmo limite diário do Noo.
+          </p>
+          <SubstitutionPanel token={token} meals={meals} onAiUse={() => setManualUses((n) => n + 1)} />
+        </div>
       </div>
     </div>
   );
 }
 
 export default function SubstituirPage() {
-  return <RequireAuth>{(token) => <SubstituirContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NooLoader />}>{(token) => <SubstituirContent token={token} />}</RequireAuth>
+  );
 }

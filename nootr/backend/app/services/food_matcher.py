@@ -665,33 +665,72 @@ def macro_profile(calories: float, protein_g: float, carbs_g: float, fat_g: floa
     return macro if share >= _PROFILE_DOMINANCE else "balanced"
 
 
+_ROLE_LABELS = {"protein": "proteína", "carb": "carboidrato", "fat": "gordura"}
+
+
+def role_label(profile: str) -> str:
+    """Nome do macro em português, "" quando o alimento não tem um papel claro."""
+    return _ROLE_LABELS.get(profile, "")
+
+
+def fills_same_role(profile: str, calories: float, protein_g: float, carbs_g: float, fat_g: float) -> bool:
+    """
+    O candidato serve pra repor um alimento de perfil `profile`? Proteína pede
+    fonte de proteína: ao menos 25% das calorias vindas dela e não menos que o
+    carboidrato (aceita ovo e queijo, que têm muita gordura; recusa arroz,
+    ervilha e feijão). Carboidrato e gordura pedem o mesmo macro dominante.
+    Sem papel claro ("balanced"), vale qualquer um.
+    """
+    if profile == "protein":
+        if calories <= 0:
+            return False
+        return protein_g * 4 / calories >= 0.25 and protein_g >= carbs_g
+    if profile in ("carb", "fat"):
+        return macro_profile(calories, protein_g, carbs_g, fat_g) == profile
+    return True
+
+
 # Mínimo de itens na despensa/favoritos (onboarding e /perfil, ver
 # routes/nootr/preferences.py): sem isso, o coringa e as sugestões de
 # substituição não têm de onde escolher (ex: conta nova sem nenhum item
 # cadastrado nunca recebe um coringa, mesmo quando a refeição precisaria).
 PANTRY_MIN_TOTAL = 10
-PANTRY_MIN_BY_MACRO = {"protein": 3, "carb": 3, "fat": 2}
+PANTRY_MIN_BY_MACRO = {"protein": 3, "carb": 4, "fat": 2}
+
+
+def pantry_counts(pantry_names: list[str]) -> dict[str, int]:
+    """Quantos itens da despensa/favoritos são fonte de proteína, carboidrato e
+    gordura, mais o total. Cada item conta no macro que domina suas calorias
+    (`macro_profile`) e, se também serve de fonte de proteína
+    (`fills_same_role`, a mesma regra das substituições), conta como proteína:
+    ovo, queijo, iogurte e tofu valem como gordura E proteína. Itens sem macro
+    dominante só entram no total."""
+    counts = {"protein": 0, "carb": 0, "fat": 0}
+    for name in pantry_names:
+        food = find_food(name)
+        macros = (food.calories, food.protein_g, food.carbs_g, food.fat_g)
+        dominant = macro_profile(*macros)
+        if dominant in counts:
+            counts[dominant] += 1
+        if dominant != "protein" and fills_same_role("protein", *macros):
+            counts["protein"] += 1
+    return {"total": len(pantry_names), **counts}
 
 
 def pantry_gap(pantry_names: list[str]) -> dict[str, int]:
     """
-    Classifica cada item da despensa/favoritos por `macro_profile` e compara
-    contra o mínimo (`PANTRY_MIN_TOTAL`/`PANTRY_MIN_BY_MACRO`). Devolve um
-    dict só com o que FALTA (chave "total" e/ou "protein"/"carb"/"fat"),
-    vazio quando o mínimo já está cumprido.
+    Compara `pantry_counts` com o mínimo (`PANTRY_MIN_TOTAL`/`PANTRY_MIN_BY_MACRO`).
+    Devolve um dict só com o que FALTA (chave "total" e/ou
+    "protein"/"carb"/"fat"), vazio quando o mínimo já está cumprido.
     """
-    counts = {"protein": 0, "carb": 0, "fat": 0, "balanced": 0}
-    for name in pantry_names:
-        food = find_food(name)
-        counts[macro_profile(food.calories, food.protein_g, food.carbs_g, food.fat_g)] += 1
+    counts = pantry_counts(pantry_names)
     gap = {
         macro: minimum - counts[macro]
         for macro, minimum in PANTRY_MIN_BY_MACRO.items()
         if counts[macro] < minimum
     }
-    total = sum(counts.values())
-    if total < PANTRY_MIN_TOTAL:
-        gap["total"] = PANTRY_MIN_TOTAL - total
+    if counts["total"] < PANTRY_MIN_TOTAL:
+        gap["total"] = PANTRY_MIN_TOTAL - counts["total"]
     return gap
 
 

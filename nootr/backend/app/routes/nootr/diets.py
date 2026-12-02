@@ -2,24 +2,27 @@
 Rotas Nootr, dietas montadas pelo usuário.
 
 A dieta nasce vazia: o usuário monta as refeições escolhendo alimentos da TACO
-com quantidades. Basic salva 1 dieta base (vale todos os dias, weekday=None);
-Pro salva uma por dia da semana (0=segunda..6=domingo), sem conceito de
-"base" na UI do Pro, os 7 dias são preenchidos individualmente (ou copiando de
+com quantidades. A pessoa escolhe entre uma dieta única (vale todos os dias,
+weekday=None) ou uma por dia da semana (0=segunda..6=domingo), com os 7 dias
+preenchidos individualmente (ou copiando de
 outro dia, ou via importação de PDF/Word/Excel, que distribui o(s) cardápio(s)
 do documento pelos 7 dias).
 """
 import io
+import logging
 
 from fastapi import APIRouter, File, HTTPException, UploadFile
 from markitdown import MarkItDown
 from pydantic import BaseModel, Field
 
 from backend.app.auth import CurrentUser, CurrentUserDep
-from backend.app.services import ai, diet_engine, energy, food_matcher, meal_planning, repository
+from backend.app.services import ai, diet_engine, energy, food_matcher, limits, meal_planning, repository
+from backend.app.services.locks import one_at_a_time
 from backend.app.services.nutrition import resolve_food
 from backend.app.services.portion import parse_portion
 
 router = APIRouter(prefix="/nootr/diets", tags=["Nootr - Dietas"])
+logger = logging.getLogger(__name__)
 
 WEEKDAY_LABELS = ["Segunda", "Terça", "Quarta", "Quinta", "Sexta", "Sábado", "Domingo"]
 
@@ -113,7 +116,7 @@ def _as_diet(source: dict, user: CurrentUser, profile: dict | None = None) -> di
 @router.get("/today")
 def get_today_diet(user: CurrentUser = CurrentUserDep):
     day_plan = repository.get_or_create_day_plan(user)
-    has_pending_review = repository.get_pending_diet(user) is not None
+    has_pending_review = repository.has_pending_diet(user)
     if day_plan is None:
         # Usuário ainda não montou nenhuma dieta: estado vazio, não é erro,
         # a menos que já tenha uma gerada por IA aguardando revisão.
@@ -139,26 +142,15 @@ def get_today_diet(user: CurrentUser = CurrentUserDep):
 @router.get("")
 def list_diets(user: CurrentUser = CurrentUserDep):
     diets = repository.list_diets(user)
-    profile = repository.get_profile(user)
     return {
-        "plan": (profile or {}).get("plan", "basic"),
         "diets": diets,
         "weekday_labels": WEEKDAY_LABELS,
-        "has_pending_review": repository.get_pending_diet(user) is not None,
+        "has_pending_review": repository.has_pending_diet(user),
     }
 
 
 @router.post("")
 def save_diet(body: DietIn, user: CurrentUser = CurrentUserDep):
-    profile = repository.get_profile(user)
-    plan = (profile or {}).get("plan", "basic")
-
-    if body.weekday is not None and plan != "pro":
-        raise HTTPException(
-            status_code=403,
-            detail="Dietas por dia da semana são do plano Pro. No Basic você tem 1 dieta base.",
-        )
-
     meals, totals = _build_meals(body.meals)
     payload = {
         "name": body.name,
@@ -171,11 +163,11 @@ def save_diet(body: DietIn, user: CurrentUser = CurrentUserDep):
     }
     diet = repository.save_diet(user, body.weekday, payload)
 
-    # Se a dieta editada é a que vale para hoje, descarta o plano do dia já
-    # materializado para que /today reflita a edição.
+    # Se a dieta editada é a que vale para hoje, marca o plano do dia como velho
+    # para que /today reflita a edição.
     applies_today = body.weekday is None or body.weekday == repository.today_weekday()
     if applies_today:
-        repository.delete_day_plan(user, repository.today_iso())
+        repository.mark_day_plan_stale(user, repository.today_iso())
 
     return diet
 
@@ -359,6 +351,7 @@ def _generate_diet_meals(profile: dict, prefs: dict, country: str) -> tuple[list
     meal_targets = meal_planning.meal_plan_targets(
         meal_count, float(target_calories),
         macros["protein_g"], macros["carbs_g"], macros["fat_g"],
+        names=prefs.get("meal_names"), times=prefs.get("meal_times"),
     )
 
     tolerance = diet_engine.calorie_tolerance(float(target_calories))
@@ -395,8 +388,13 @@ def _generate_diet_meals(profile: dict, prefs: dict, country: str) -> tuple[list
 
 @router.post("/generate")
 def generate_diet_route(user: CurrentUser = CurrentUserDep):
+    with one_at_a_time(user.id, "generate"):
+        return _generate_for_user(user)
+
+
+def _generate_for_user(user: CurrentUser) -> dict:
     """
-    Pro: gera uma dieta básica de um dia batendo a meta calórica/macro do
+    Gera uma dieta básica de um dia batendo a meta calórica/macro do
     perfil, considerando alergias/preferências. Nasce "pending_review",
     nunca aparece como a dieta do usuário nem sobrescreve a atual (se houver)
     até um nutricionista parceiro aprovar em /aprovar (até 24h, ver
@@ -407,11 +405,9 @@ def generate_diet_route(user: CurrentUser = CurrentUserDep):
     contra esse limite).
     """
     profile = repository.get_profile(user)
-    if (profile or {}).get("plan") != "pro":
-        raise HTTPException(status_code=403, detail="Gerar dieta automaticamente é um recurso do plano Pro.")
     if (profile or {}).get("ai_diet_generated_at"):
         raise HTTPException(status_code=409, detail="Você já utilizou sua geração gratuita de dieta.")
-    if repository.get_pending_diet(user) is not None:
+    if repository.has_pending_diet(user):
         raise HTTPException(status_code=409, detail="Você já tem uma dieta em revisão.")
 
     prefs = repository.get_preferences(user) or {}
@@ -534,7 +530,12 @@ def _extract_document_text(raw: bytes, ext: str) -> str:
     try:
         result = _MARKITDOWN.convert_stream(io.BytesIO(raw), file_extension=ext)
     except Exception as exc:
-        raise HTTPException(status_code=422, detail=f"Não foi possível abrir o arquivo: {exc}") from exc
+        # O detalhe fica só no log: o texto do erro revela como o servidor lê arquivos.
+        logger.exception("falha ao abrir arquivo de dieta (%s)", ext)
+        raise HTTPException(
+            status_code=422,
+            detail="Não foi possível abrir o arquivo. Confira se ele não está protegido ou corrompido.",
+        ) from exc
     text = result.text_content
     if len(text.strip()) < 20:
         raise HTTPException(
@@ -647,7 +648,7 @@ def _persist_diet_menus(
             "meals": menu["meals"],
             "is_active": True,
         }))
-    repository.delete_day_plan(user, repository.today_iso())
+    repository.mark_day_plan_stale(user, repository.today_iso())
 
     # Se o PDF trouxer calorias/macros diários explícitos, atualiza o perfil
     # (upsert é parcial, não mexe nos campos que o PDF não mencionou). Usa a
@@ -739,6 +740,18 @@ def _import_food_to_food_in(f: ImportFoodIn) -> FoodIn:
     )
 
 
+def _check_import_limit(user: CurrentUser) -> None:
+    used = sum(
+        1 for s in repository.list_ai_searches(user, repository.today_iso())
+        if s["food_key"] == limits.IMPORT_LOG_KEY
+    )
+    if used >= limits.IMPORTS_PER_DAY:
+        raise HTTPException(
+            status_code=403,
+            detail=f"Você já importou {limits.IMPORTS_PER_DAY} arquivos hoje. O limite renova amanhã.",
+        )
+
+
 @router.post("/import/preview")
 async def preview_diet_import(file: UploadFile = File(...), user: CurrentUser = CurrentUserDep):
     """
@@ -746,10 +759,18 @@ async def preview_diet_import(file: UploadFile = File(...), user: CurrentUser = 
     documento, casa os alimentos com a TACO, mas NÃO salva nada, devolve o(s)
     cardápio(s) montados pro frontend revisar (cada prato composto decomposto
     carrega `dish_name`, ver ai.gemini._DIET_DOC_FOOD_SCHEMA) antes de gravar.
+
+    São no máximo `limits.IMPORTS_PER_DAY` leituras por IA por dia. Conta a que
+    chegou a ser lida pela IA: arquivo recusado antes disso, ou IA fora do ar,
+    não gasta a vez.
     """
+    with one_at_a_time(user.id, "import"):
+        return await _preview_import(file, user)
+
+
+async def _preview_import(file: UploadFile, user: CurrentUser) -> dict:
+    _check_import_limit(user)
     profile = repository.get_profile(user)
-    if (profile or {}).get("plan") != "pro":
-        raise HTTPException(status_code=403, detail="Importar dieta é um recurso do plano Pro.")
     ext = _extract_ext(file.filename or "")
     if ext is None:
         raise HTTPException(status_code=400, detail="Envie um arquivo PDF, Word (.docx) ou Excel (.xlsx).")
@@ -766,6 +787,7 @@ async def preview_diet_import(file: UploadFile = File(...), user: CurrentUser = 
         raise HTTPException(
             status_code=502, detail="Não consegui ler esse arquivo agora, tente de novo em instantes.",
         ) from exc
+    repository.insert_ai_search(user, repository.today_iso(), limits.IMPORT_LOG_KEY, [])
 
     menus_parsed = parsed.get("menus") or []
     if not menus_parsed:
@@ -814,8 +836,6 @@ async def preview_diet_import(file: UploadFile = File(...), user: CurrentUser = 
 def confirm_diet_import(body: ImportConfirmIn, user: CurrentUser = CurrentUserDep):
     """Segunda etapa do import, recebe de volta o resultado de /import/preview (revisado ou não) e persiste."""
     profile = repository.get_profile(user)
-    if (profile or {}).get("plan") != "pro":
-        raise HTTPException(status_code=403, detail="Importar dieta é um recurso do plano Pro.")
 
     for r in body.recipes_to_save:
         ingredients = []
@@ -880,8 +900,8 @@ def restore_diet_route(diet_id: str, user: CurrentUser = CurrentUserDep):
     restored = repository.restore_diet(user, diet_id, source_meals, totals)
 
     # O plano do dia é uma cópia materializada da dieta (onde as substituições
-    # de hoje vivem): descarta pra /today refletir a restauração.
+    # de hoje vivem): marca como velho pra /today refletir a restauração.
     applies_today = diet.get("weekday") is None or diet.get("weekday") == repository.today_weekday()
     if applies_today:
-        repository.delete_day_plan(user, repository.today_iso())
+        repository.mark_day_plan_stale(user, repository.today_iso())
     return restored

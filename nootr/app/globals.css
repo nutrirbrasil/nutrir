@@ -80,7 +80,7 @@ body {
     @apply transition-all duration-200 hover:bg-nootr-line/10;
   }
   .input-field {
-    @apply block w-full rounded-md border border-nootr-line bg-nootr-black px-4 py-2.5 text-sm text-nootr-white placeholder-nootr-faint transition-colors focus:border-nootr-orange focus:outline-none focus:ring-1 focus:ring-nootr-orange;
+    @apply block w-full rounded-md border border-nootr-line bg-nootr-black px-4 py-2.5 text-base sm:text-sm text-nootr-white placeholder-nootr-faint transition-colors focus:border-nootr-orange focus:outline-none focus:ring-1 focus:ring-nootr-orange;
   }
   .label-caps {
     @apply mb-1.5 block text-[11px] font-semibold uppercase tracking-caps text-nootr-muted;
@@ -89,34 +89,31 @@ body {
     @apply h-px w-12 bg-gradient-to-r from-nootr-orange to-transparent;
   }
   .chip {
-    @apply rounded-full border border-nootr-line px-3.5 py-1.5 text-xs font-medium text-nootr-muted transition-colors duration-150 hover:border-nootr-orange/60 hover:text-nootr-white;
+    @apply rounded-full border border-nootr-line px-3.5 py-2 sm:py-1.5 text-xs font-medium text-nootr-muted transition-colors duration-150 hover:border-nootr-orange/60 hover:text-nootr-white;
+  }
+  /* Links de texto pequenos ("editar", "remover"): no toque, a área clicável
+     cresce em volta sem mudar o desenho. */
+  @media (pointer: coarse) {
+    .tap {
+      position: relative;
+    }
+    .tap::after {
+      content: "";
+      position: absolute;
+      inset: -12px -6px;
+    }
   }
   .chip-active {
     @apply border-nootr-orange bg-nootr-ember text-nootr-white;
   }
-  /* Selo de ícone (traço laranja sobre laranja escuro), usado nos cabeçalhos de seção e
-     de página, mesmo estilo das opções de "Vamos começar". */
-  /* Bloco de carregamento (ver components/Skeleton.tsx): base sólida com um
-     brilho que atravessa, no lugar do texto "Carregando…". */
-  .skeleton {
-    @apply relative overflow-hidden bg-nootr-line/50;
-  }
-  .skeleton::after {
-    content: "";
-    @apply absolute inset-0;
-    background: linear-gradient(
-      90deg,
-      transparent,
-      rgba(255, 255, 255, 0.06),
-      transparent
-    );
-    animation: skeleton-sweep 1.4s ease-in-out infinite;
-  }
+  /* Ícones em dois níveis. Principal (cabeçalho de cada página e a barra de
+     baixo): traço branco sobre fundo laranja. Secundário (seções, cartões e
+     estados vazios): sem fundo, em laranja e maior. */
   .icon-badge {
-    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-nootr-ember/40 text-nootr-orangeSoft transition-colors duration-200;
+    @apply flex h-10 w-10 shrink-0 items-center justify-center rounded-lg bg-nootr-orange text-nootr-white sm:h-12 sm:w-12 sm:rounded-xl;
   }
-  .icon-badge-lg {
-    @apply flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-nootr-ember/40 text-nootr-orangeSoft transition-colors duration-200;
+  .icon-plain {
+    @apply flex shrink-0 items-center justify-center text-nootr-orange;
   }
   /* Filete de brilho que surge no topo do cartão ao passar o mouse, detalhe
      premium sem precisar de overflow-hidden (não recorta dropdowns internos). */
@@ -176,15 +173,6 @@ select.input-field option {
 }
 
 /* animação sutil de entrada para cartões de resultado */
-@keyframes skeleton-sweep {
-  from {
-    transform: translateX(-100%);
-  }
-  to {
-    transform: translateX(100%);
-  }
-}
-
 @keyframes rise-in {
   from {
     opacity: 0;
@@ -245,8 +233,7 @@ select.input-field option {
   .rise-in {
     animation: none;
   }
-  .card-sheen::before,
-  .skeleton::after {
+  .card-sheen::before {
     display: none;
   }
   .lp-reveal {

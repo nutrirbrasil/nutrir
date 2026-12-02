@@ -25,12 +25,26 @@ export function toGrams(quantity: number, unitId: string): number {
   return Math.round(quantity * (unit?.grams ?? 1) * 10) / 10;
 }
 
+// Medida em volume ("200 ml", "300 mililitros", "1 litro"): não mostra gramas.
+const VOLUME = /(\d\s*ml\b|\bml\b|mililitro|\blitros?\b)/i;
+const GRAMS_PAREN = /\s*\(\s*\d+([.,]\d+)?\s*g\s*\)/gi;
+
+export function isVolume(quantity: string): boolean {
+  return VOLUME.test(quantity || "");
+}
+
+/** Tira o "(200g)" de um rótulo que já está em volume (inclusive os já salvos). */
+export function cleanQuantity(quantity: string): string {
+  const q = (quantity || "").trim();
+  return isVolume(q) ? q.replace(GRAMS_PAREN, "") : q;
+}
+
 export function quantityLabel(quantity: number, unitId: string): string {
   const unit = UNITS.find((u) => u.id === unitId);
   if (!unit || unit.id === "g") return `${Math.round(quantity)}g`;
   const name = quantity === 1 ? unit.label : unit.labelPlural;
   const qty = Number.isInteger(quantity) ? quantity : quantity.toFixed(1).replace(".", ",");
-  return `${qty} ${name} (${Math.round(toGrams(quantity, unitId))}g)`;
+  return cleanQuantity(`${qty} ${name} (${Math.round(toGrams(quantity, unitId))}g)`);
 }
 
 const GRAMS_ONLY = /^\d+([.,]\d+)?\s*g$/i;
@@ -47,7 +61,7 @@ const LEADING_NUMBER = /^(\d+(?:[.,]\d+)?)/;
  */
 export function gramsSuffix(quantity: string, grams: number | null | undefined): string {
   const q = (quantity || "").trim();
-  if (grams == null || !q) return "";
+  if (grams == null || !q || isVolume(q)) return "";
   if (GRAMS_ONLY.test(q) || HAS_GRAMS_SUFFIX.test(q)) return "";
   const leading = q.match(LEADING_NUMBER);
   if (leading && Math.round(parseFloat(leading[1].replace(",", "."))) === Math.round(grams)) {
@@ -58,7 +72,7 @@ export function gramsSuffix(quantity: string, grams: number | null | undefined):
 
 /** `quantity` + gramasSuffix num único texto, pra quando o call site não quer montar o layout na mão. */
 export function formatQuantityWithGrams(quantity: string, grams: number | null | undefined): string {
-  const q = (quantity || "").trim();
+  const q = cleanQuantity(quantity);
   return `${q}${gramsSuffix(q, grams)}`;
 }
 

@@ -1,9 +1,7 @@
-import type { Metadata } from "next";
 import Link from "next/link";
+import { pageMetadata } from "@/lib/seo";
 
-export const metadata: Metadata = {
-  title: "Termos de uso, Nootr",
-};
+export const metadata = pageMetadata("/termos");
 
 export default function TermosPage() {
   return (
@@ -11,7 +9,7 @@ export default function TermosPage() {
       <div className="divider-orange mb-4" />
       <h1 className="font-display text-4xl text-nootr-white">Termos de uso</h1>
       <p className="mt-2 text-xs uppercase tracking-caps text-nootr-faint">
-        Última atualização: julho de 2026
+        Última atualização: novembro de 2026
       </p>
 
       <div className="prose-legal mt-10">
@@ -35,18 +33,19 @@ export default function TermosPage() {
 
         <h2>3. Conta e responsabilidades</h2>
         <p>
-          Para usar o Nootr você precisa criar uma conta com e-mail e senha. Você é responsável
-          por manter a confidencialidade das suas credenciais e pela veracidade dos dados que
+          Para usar o Nootr você precisa criar uma conta, com e-mail e senha ou entrando com a
+          sua conta Google. Você é responsável por manter a confidencialidade das suas credenciais e pela veracidade dos dados que
           informa (peso, altura, idade e alimentos registrados). Reservamo-nos o direito de
           suspender contas que violem estes termos ou façam uso abusivo do serviço.
         </p>
 
-        <h2>4. Planos</h2>
+        <h2>4. Assinatura</h2>
         <p>
-          O plano <strong>Basic</strong> permite manter 1 dieta base. O plano <strong>Pro</strong>{" "}
-          permite manter até 7 dietas, uma para cada dia da semana. Condições comerciais dos
-          planos (preços, cobrança e cancelamento) serão publicadas quando a cobrança for ativada;
-          até lá, os recursos podem ser disponibilizados gratuitamente em caráter de teste.
+          O Nootr é oferecido por assinatura, no plano <strong>mensal</strong> ou{" "}
+          <strong>anual</strong>, com os mesmos recursos nos dois. Funções que usam inteligência
+          artificial têm limite de uso diário. Condições comerciais (preços, cobrança e
+          cancelamento) serão publicadas quando a cobrança for ativada; até lá, os recursos podem
+          ser disponibilizados gratuitamente em caráter de teste.
         </p>
 
         <h2>5. Precisão dos dados nutricionais</h2>

@@ -14,9 +14,9 @@ from datetime import date, timedelta
 
 # Quantos dias a faixa visual mostra (ver StreakCard no frontend).
 WINDOW_DAYS = 7
-# Janela consultada no banco, o suficiente pra calcular o recorde sem trazer
-# o histórico inteiro de quem usa há muito tempo.
-LOOKBACK_DAYS = 180
+# Janela consultada no banco para o recorde. É o mesmo prazo em que os planos
+# do dia são apagados (migrations/2026-11-30_retention_90_days.sql).
+LOOKBACK_DAYS = 90
 
 
 def _parse(value: str) -> date:

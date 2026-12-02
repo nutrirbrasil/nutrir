@@ -6,7 +6,7 @@ sob o RLS do usuário. O `user_id` é sempre derivado do usuário autenticado,
 nunca do corpo do request.
 
 Modelo: `profiles` (plano + dados corporais), `diets` (templates montados pelo
-usuário, Basic tem 1 base; Pro pode ter até 7, uma por dia da semana),
+usuário, uma única ou até 7, uma por dia da semana),
 `day_plans` (cópia materializada e ajustável do dia, onde as substituições
 vivem) e `substitution_logs` (auditoria). A dieta NÃO é provisionada
 automaticamente: usuário novo começa vazio e monta a própria dieta.
@@ -34,15 +34,15 @@ _DAY_ROLLOVER_HOUR = 3
 def _app_date(now: datetime) -> date:
     return (now - timedelta(hours=_DAY_ROLLOVER_HOUR)).date()
 
-_PROFILE_FIELDS = "user_id,full_name,plan,billing_cycle,country,sex,age,weight_kg,height_cm,activity_level,formula,target_calories,protein_pct,carbs_pct,fat_pct,macro_mode,protein_g_per_kg,fat_g_per_kg,ai_diet_generated_at"
-_PREFERENCES_FIELDS = "user_id,allergies,dislikes,likes,pantry,notes,meal_count,meal_times"
+_PROFILE_FIELDS = "user_id,full_name,billing_cycle,country,sex,age,weight_kg,height_cm,activity_level,formula,target_calories,protein_pct,carbs_pct,fat_pct,macro_mode,protein_g_per_kg,fat_g_per_kg,ai_diet_generated_at"
+_PREFERENCES_FIELDS = "user_id,allergies,dislikes,likes,pantry,notes,meal_count,meal_times,meal_names"
 _DIET_FIELDS = "id,name,weekday,daily_calories,daily_protein_g,daily_carbs_g,daily_fat_g,meals,status,source_meals"
 _ADMIN_DIET_FIELDS = _DIET_FIELDS + ",user_id,created_at"
 _DAY_PLAN_FIELDS = (
     "id,diet_id,plan_date,name,daily_calories,daily_protein_g,daily_carbs_g,daily_fat_g,"
     "meals,previous_meals,original_meals,noo_messages_used,noo_reset_count,noo_already_eaten"
 )
-_CUSTOM_FOOD_FIELDS = "id,user_id,name,kcal_100g,protein_100g,carbs_100g,fat_100g,fiber_100g,sodium_100mg,status,created_at"
+_CUSTOM_FOOD_FIELDS = "id,user_id,name,kcal_100g,protein_100g,carbs_100g,fat_100g,fiber_100g,sodium_100mg,portion_g,status,created_at"
 _RECIPE_FIELDS = "id,user_id,name,ingredients,status,created_at"
 
 
@@ -141,28 +141,26 @@ def get_diet_by_slot(user: CurrentUser, weekday: int | None) -> dict | None:
     return rows[0] if rows else None
 
 
-def get_pending_diet(user: CurrentUser) -> dict | None:
-    """Dieta gerada por IA aguardando revisão do usuário logado, se houver."""
-    rows = supabase_client.select(
-        "diets",
-        user.token,
-        {"select": _DIET_FIELDS, "user_id": f"eq.{user.id}", "status": "eq.pending_review", "limit": "1"},
-    )
-    return rows[0] if rows else None
+def has_pending_diet(user: CurrentUser) -> bool:
+    """Há dieta gerada por IA aguardando revisão? O usuário não consegue ler a
+    linha (RLS), só saber que ela existe."""
+    return bool(supabase_client.rpc("has_pending_diet", user.token, {}))
 
 
-def insert_pending_diet(user: CurrentUser, payload: dict) -> dict:
+def insert_pending_diet(user: CurrentUser, payload: dict) -> None:
     """
     Insere uma dieta gerada por IA aguardando revisão (weekday=None,
     status=pending_review), SEM o upsert-por-slot de `save_diet`: não pode
     sobrescrever a dieta aprovada que já existe nesse slot enquanto a
     revisão não termina, as duas coexistem até a aprovação substituir a
-    antiga (ver admin_approve_diet).
+    antiga (ver admin_approve_diet). O banco só aceita uma geração por conta
+    e marca `ai_diet_generated_at` junto.
     """
-    return supabase_client.insert(
+    supabase_client.insert(
         "diets",
         user.token,
         {"user_id": user.id, "weekday": None, "status": "pending_review", **payload},
+        returning=False,
     )
 
 
@@ -192,12 +190,9 @@ def delete_diet(user: CurrentUser, diet_id: str) -> None:
 
 
 def delete_all_diets(user: CurrentUser) -> None:
-    """Apaga todas as dietas do usuário (todos os slots, base e dias da semana)."""
-    supabase_client.delete(
-        "diets",
-        user.token,
-        {"user_id": f"eq.{user.id}"},
-    )
+    """Apaga todas as dietas do usuário (todos os slots, base e dias da semana),
+    inclusive uma geração ainda em revisão, que o RLS não deixa apagar direto."""
+    supabase_client.rpc("delete_all_my_diets", user.token, {})
 
 
 def get_diet(user: CurrentUser, diet_id: str) -> dict | None:
@@ -229,7 +224,7 @@ def restore_diet(user: CurrentUser, diet_id: str, meals: list[dict], totals: dic
 
 
 def diet_for_today(user: CurrentUser) -> dict | None:
-    """Pro: dieta do dia da semana atual, com fallback para a base."""
+    """Dieta do dia da semana atual, com fallback para a única."""
     diet = get_diet_by_slot(user, today_weekday())
     if diet:
         return diet
@@ -256,12 +251,18 @@ def get_or_create_day_plan(user: CurrentUser, plan_date: str | None = None) -> d
     """
     plan_date = plan_date or today_iso()
     existing = get_day_plan(user, plan_date)
-    if existing:
+    # Sem `diet_id` a cópia está velha (ver mark_day_plan_stale, e o banco
+    # também solta o vínculo quando a dieta é apagada).
+    stale = existing is not None and "diet_id" in existing and existing["diet_id"] is None
+    if existing and not stale:
         return existing
 
     diet = diet_for_today(user)
     if diet is None:
-        return None
+        return existing
+
+    if existing:
+        return _refresh_day_plan(user, existing, diet)
 
     try:
         return supabase_client.insert(
@@ -269,20 +270,8 @@ def get_or_create_day_plan(user: CurrentUser, plan_date: str | None = None) -> d
             user.token,
             {
                 "user_id": user.id,
-                "diet_id": diet["id"],
                 "plan_date": plan_date,
-                "name": diet["name"],
-                "daily_calories": diet["daily_calories"],
-                "daily_protein_g": diet["daily_protein_g"],
-                "daily_carbs_g": diet["daily_carbs_g"],
-                "daily_fat_g": diet["daily_fat_g"],
-                "meals": diet["meals"],
-                # Porção original de cada alimento no dia, nunca reescrita depois
-                # (ver diet_engine._cap_total_growth): sem isso, o teto de
-                # crescimento de porção comparava contra o estado da ÚLTIMA
-                # mensagem/ajuste, e sucessivos ajustes no mesmo dia inflavam um
-                # alimento bem além do razoável mesmo cada um respeitando o teto.
-                "original_meals": diet["meals"],
+                **_day_plan_copy(diet),
             },
         )
     except supabase_client.SupabaseError as exc:
@@ -298,12 +287,55 @@ def get_or_create_day_plan(user: CurrentUser, plan_date: str | None = None) -> d
         raise
 
 
-def delete_day_plan(user: CurrentUser, plan_date: str) -> None:
-    """Descarta o plano materializado (ex: após editar a dieta do slot do dia)."""
-    supabase_client.delete(
+def _day_plan_copy(diet: dict) -> dict:
+    """O que o plano do dia copia da dieta."""
+    return {
+        "diet_id": diet["id"],
+        "name": diet["name"],
+        "daily_calories": diet["daily_calories"],
+        "daily_protein_g": diet["daily_protein_g"],
+        "daily_carbs_g": diet["daily_carbs_g"],
+        "daily_fat_g": diet["daily_fat_g"],
+        "meals": diet["meals"],
+        # Porção original de cada alimento no dia, nunca reescrita depois
+        # (ver diet_engine._cap_total_growth): sem isso, o teto de
+        # crescimento de porção comparava contra o estado da ÚLTIMA
+        # mensagem/ajuste, e sucessivos ajustes no mesmo dia inflavam um
+        # alimento bem além do razoável mesmo cada um respeitando o teto.
+        "original_meals": diet["meals"],
+    }
+
+
+def mark_day_plan_stale(user: CurrentUser, plan_date: str) -> None:
+    """
+    A dieta que vale no dia mudou. Em vez de apagar o plano do dia (o que zerava
+    o contador de mensagens do Noo e apagava o histórico de substituições, preso
+    a ele em cascata), só solta o vínculo: a próxima leitura copia a dieta nova
+    pra mesma linha.
+    """
+    existing = get_day_plan(user, plan_date)
+    if existing is None:
+        return
+    supabase_client.update(
         "day_plans",
         user.token,
-        {"user_id": f"eq.{user.id}", "plan_date": f"eq.{plan_date}"},
+        {"id": f"eq.{existing['id']}", "user_id": f"eq.{user.id}"},
+        {"diet_id": None, "previous_meals": None},
+    )
+
+
+def _refresh_day_plan(user: CurrentUser, stale: dict, diet: dict) -> dict:
+    """Copia a dieta atual pro plano do dia, preservando os contadores do Noo."""
+    eaten = stale.get("noo_already_eaten")
+    if eaten is not None:
+        # Os ids são pela posição da refeição, que pode ter mudado: casa pelo nome.
+        names = {m.get("name") for m in stale.get("meals") or [] if m.get("id") in eaten}
+        eaten = [m["id"] for m in diet["meals"] if m.get("name") in names]
+    return supabase_client.update(
+        "day_plans",
+        user.token,
+        {"id": f"eq.{stale['id']}", "user_id": f"eq.{user.id}"},
+        {**_day_plan_copy(diet), "previous_meals": None, "noo_already_eaten": eaten},
     )
 
 
@@ -392,6 +424,23 @@ def insert_custom_food(user: CurrentUser, payload: dict) -> dict:
     )
 
 
+def update_custom_food(user: CurrentUser, food_id: str, payload: dict) -> dict | None:
+    """
+    Edita um alimento do próprio usuário. Volta pra "pending": um alimento já
+    aprovado é visível pra todos, então o conteúdo novo precisa de nova
+    revisão. Devolve None se o alimento não existe ou não é dele.
+    """
+    try:
+        return supabase_client.update(
+            "custom_foods",
+            user.token,
+            {"id": f"eq.{food_id}", "user_id": f"eq.{user.id}"},
+            {**payload, "status": "pending"},
+        )
+    except IndexError:
+        return None
+
+
 def delete_custom_food(user: CurrentUser, food_id: str) -> None:
     supabase_client.delete(
         "custom_foods",
@@ -443,6 +492,20 @@ def insert_recipe(user: CurrentUser, name: str, ingredients: list[dict]) -> dict
     )
 
 
+def update_recipe(user: CurrentUser, recipe_id: str, name: str, ingredients: list[dict]) -> dict | None:
+    """Edita uma receita própria. Volta pra "pending" (ver update_custom_food).
+    Devolve None se a receita não existe ou não é do usuário."""
+    try:
+        return supabase_client.update(
+            "recipes",
+            user.token,
+            {"id": f"eq.{recipe_id}", "user_id": f"eq.{user.id}"},
+            {"name": name, "ingredients": ingredients, "status": "pending"},
+        )
+    except IndexError:
+        return None
+
+
 def delete_recipe(user: CurrentUser, recipe_id: str) -> None:
     supabase_client.delete(
         "recipes",
@@ -466,6 +529,14 @@ def list_global_recipes(user: CurrentUser) -> list[dict]:
             "user_id": f"neq.{user.id}",
             "order": "created_at.desc",
         },
+    )
+
+
+# ---------- feedback ("Fale com a gente") ----------
+
+def insert_feedback(user: CurrentUser, kind: str, message: str) -> None:
+    supabase_client.insert(
+        "feedback", user.token, {"user_id": user.id, "kind": kind, "message": message}, returning=False
     )
 
 
@@ -513,6 +584,19 @@ def admin_get_preferences(admin: CurrentUser, user_id: str) -> dict | None:
         "preferences", admin.token, {"select": _PREFERENCES_FIELDS, "user_id": f"eq.{user_id}", "limit": "1"},
     )
     return rows[0] if rows else None
+
+
+def admin_list_feedback(admin: CurrentUser) -> list[dict]:
+    """Os 100 mais recentes, de todo mundo (policy feedback_select)."""
+    return supabase_client.select(
+        "feedback",
+        admin.token,
+        {"select": "id,user_id,kind,message,created_at", "order": "created_at.desc", "limit": "100"},
+    )
+
+
+def admin_delete_feedback(admin: CurrentUser, feedback_id: str) -> None:
+    supabase_client.delete("feedback", admin.token, {"id": f"eq.{feedback_id}"})
 
 
 def admin_list_pending_recipes(admin: CurrentUser) -> list[dict]:
@@ -601,22 +685,6 @@ def admin_reject_diet(admin: CurrentUser, diet_id: str) -> None:
     supabase_client.delete("diets", admin.token, {"id": f"eq.{diet_id}"})
 
 
-def count_substitutions_on(user: CurrentUser, plan_date: str) -> int:
-    """Quantas substituições o usuário já registrou nesse dia (limite do Basic)."""
-    rows = supabase_client.select(
-        "substitution_logs",
-        user.token,
-        {"select": "id", "plan_date": f"eq.{plan_date}"},
-    )
-    return len(rows)
-
-
-def count_recipes(user: CurrentUser) -> int:
-    """Quantas receitas o usuário tem salvas (limite do Basic)."""
-    rows = supabase_client.select("recipes", user.token, {"select": "id"})
-    return len(rows)
-
-
 def insert_substitution_log(user: CurrentUser, day_plan_id: str, plan_date: str, payload: dict) -> dict:
     return supabase_client.insert(
         "substitution_logs",
@@ -637,14 +705,36 @@ def insert_substitution_log(user: CurrentUser, day_plan_id: str, plan_date: str,
     )
 
 
+# ---------- buscas de IA em "Outras opções" ----------
+
+def list_ai_searches(user: CurrentUser, plan_date: str) -> list[dict]:
+    """Buscas já feitas no dia, em ordem. A tabela só aceita inserir e ler, então
+    o limite não pode ser zerado."""
+    return supabase_client.select(
+        "ai_search_logs",
+        user.token,
+        {"select": "food_key,results", "user_id": f"eq.{user.id}",
+         "plan_date": f"eq.{plan_date}", "order": "created_at.asc"},
+    )
+
+
+def insert_ai_search(user: CurrentUser, plan_date: str, food_key: str, results: list[dict]) -> None:
+    supabase_client.insert(
+        "ai_search_logs",
+        user.token,
+        {"user_id": user.id, "plan_date": plan_date, "food_key": food_key, "results": results},
+    )
+
+
 # ---------- Noo (chat) ----------
 
 _NOO_FIELDS = "id,role,text,changes,audio,created_at"
 
 
-def record_noo_message_used(user: CurrentUser, day_plan_id: str, messages_used: int) -> dict:
+def record_ai_use(user: CurrentUser, day_plan_id: str, uses: int) -> dict:
     """
-    Grava quantas mensagens do Noo já foram usadas hoje. Guardado em
+    Grava quantos usos de IA o dia já gastou (Noo e ajustes manuais, ver
+    services/limits.DAILY_AI_USES). Guardado em
     `day_plans.noo_messages_used`, não contado a partir das linhas de
     `noo_messages`, porque "Reiniciar Noo" (ver reset_day_plan) limpa a
     conversa visível mas NÃO pode devolver mensagens já gastas, senão
@@ -654,7 +744,7 @@ def record_noo_message_used(user: CurrentUser, day_plan_id: str, messages_used: 
         "day_plans",
         user.token,
         {"id": f"eq.{day_plan_id}", "user_id": f"eq.{user.id}"},
-        {"noo_messages_used": messages_used},
+        {"noo_messages_used": uses},
     )
 
 
@@ -664,7 +754,7 @@ def reset_day_plan(user: CurrentUser, day_plan_id: str, original_meals: list[dic
     hoje, ver `original_meals`) e limpa o snapshot de desfazer (não há mais
     "último ajuste" pra desfazer depois de um reset completo). `reset_count`
     é o número de vezes que a pessoa já reiniciou hoje, usado só pra calcular
-    o bônus de mensagens (ver plan_limits.NOO_RESET_BONUS_CAP), não afeta
+    o bônus de mensagens (ver limits.NOO_RESET_BONUS_CAP), não afeta
     `noo_messages_used`. Também zera `noo_already_eaten` pra `None`: a
     conversa recomeça do zero, então o Noo pergunta de novo quais refeições
     já rolaram hoje (ver routes/nootr/noo.py, checklist inicial).
@@ -712,8 +802,9 @@ def insert_noo_message(
     audio: str | None = None,
 ) -> dict:
     """`audio`: data URL base64 do audio falado, so nas mensagens que vieram
-    por voz (ver POST /nootr/noo/audio), pra pessoa reouvir na conversa. Some
-    junto com a conversa no fim do dia, nao acumula."""
+    por voz (ver POST /nootr/noo/audio), pra pessoa reouvir na conversa. A
+    limpeza agendada no banco (job apagar-conversas-noo) apaga mensagens e
+    audios com mais de 48h."""
     return supabase_client.insert(
         "noo_messages",
         user.token,

@@ -151,7 +151,7 @@ def macro_targets_for_profile(profile: dict, calories: float) -> dict:
       macro_targets_from_weight). É como o Nootr monta a dieta e como o
       nutricionista raciocina.
     - "percent" (padrão): pelos percentuais salvos, mais simples de ajustar na
-      tela e o único modo do Basic.
+      tela e o modo padrão.
     """
     return _macro_targets_by_weight_or_percent(
         profile, calories, use_per_kg=profile.get("macro_mode") == "per_kg",

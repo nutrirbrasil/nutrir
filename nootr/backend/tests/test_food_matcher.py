@@ -364,13 +364,12 @@ def test_matches_allergen_blocks_farinha_de_rosca_as_gluten():
 
 
 # Lista verificada manualmente (ver comentário de cada teste): 3 fontes de
-# proteína, 3 de carboidrato, 2 de gordura extra (2 a mais viram gordura
-# também, "Ovo de galinha" e "Castanha do pará"), total 10, cumprindo o
-# mínimo de pantry_gap (PANTRY_MIN_TOTAL=10, PANTRY_MIN_BY_MACRO
-# protein=3/carb=3/fat=2).
+# proteína mais o "Ovo de galinha" (que vale como proteína e como gordura), 4 de
+# carboidrato e 4 de gordura ("Castanha do pará" também), total 11, cumprindo o
+# mínimo de pantry_gap (PANTRY_MIN_TOTAL=10, PANTRY_MIN_BY_MACRO protein=3/carb=4/fat=2).
 _FULL_PANTRY = [
     "Peito de Frango", "Carne bovina magra grelhada", "Atum em conserva",
-    "Arroz branco", "Batata doce", "Pão francês",
+    "Arroz branco", "Batata doce", "Pão francês", "Macarrão cozido",
     "Azeite de oliva extravirgem", "Abacate",
     "Ovo de galinha", "Castanha do pará",
 ]
@@ -383,17 +382,35 @@ def test_pantry_gap_empty_when_minimum_met():
 def test_pantry_gap_reports_missing_categories_and_total():
     # Só as 3 fontes de proteína: falta carboidrato, gordura e o total.
     gap = fm.pantry_gap(_FULL_PANTRY[:3])
-    assert gap == {"carb": 3, "fat": 2, "total": 7}
+    assert gap == {"carb": 4, "fat": 2, "total": 7}
     # Sem nenhum item: falta tudo.
-    assert fm.pantry_gap([]) == {"protein": 3, "carb": 3, "fat": 2, "total": 10}
+    assert fm.pantry_gap([]) == {"protein": 3, "carb": 4, "fat": 2, "total": 10}
 
 
-def test_pantry_gap_can_be_short_only_on_total():
-    # 9 itens que já cumprem proteína/carboidrato/gordura (3/3/3), só falta 1
-    # no total pra chegar em 10, confirma que "total" é checado
-    # independentemente das categorias já estarem completas.
-    gap = fm.pantry_gap(_FULL_PANTRY[:9])
-    assert gap == {"total": 1}
+def test_pantry_counts_split_by_dominant_macro():
+    assert fm.pantry_counts(_FULL_PANTRY) == {"total": 11, "protein": 4, "carb": 4, "fat": 4}
+    assert fm.pantry_counts([]) == {"total": 0, "protein": 0, "carb": 0, "fat": 0}
+
+
+def test_egg_counts_as_both_protein_and_fat_source():
+    assert fm.pantry_counts(["Ovo de galinha"]) == {"total": 1, "protein": 1, "carb": 0, "fat": 1}
+    # Outras fontes de proteína com gordura, pela mesma regra das substituições.
+    for name in ("Queijo mussarela", "Iogurte natural", "Tofu"):
+        counts = fm.pantry_counts([name])
+        assert counts["protein"] == 1 and counts["fat"] == 1, name
+    # Quem não passa na regra de proteína conta só no macro dominante.
+    assert fm.pantry_counts(["Amendoim"]) == {"total": 1, "protein": 0, "carb": 0, "fat": 1}
+    assert fm.pantry_counts(["Feijão carioca cozido"]) == {"total": 1, "protein": 0, "carb": 1, "fat": 0}
+    # Uma fonte de proteína pura não ganha gordura nem carboidrato.
+    assert fm.pantry_counts(["Peito de Frango"]) == {"total": 1, "protein": 1, "carb": 0, "fat": 0}
+
+
+def test_pantry_gap_needs_four_carbs_and_two_fats():
+    # Com um carboidrato a menos, ou só uma gordura, não passa.
+    no_fourth_carb = [n for n in _FULL_PANTRY if n != "Macarrão cozido"]
+    assert fm.pantry_gap(no_fourth_carb) == {"carb": 1}
+    no_second_fat = [n for n in _FULL_PANTRY if n not in ("Ovo de galinha", "Castanha do pará", "Abacate")]
+    assert fm.pantry_gap(no_second_fat) == {"fat": 1, "total": 2}
 
 
 def test_hamburger_bun_is_the_bun_not_the_whole_sandwich():

@@ -2,9 +2,7 @@
 
 import { useEffect, useState } from "react";
 import Link from "next/link";
-import { SkeletonPage } from "@/components/Skeleton";
 import { RequireAuth } from "@/components/RequireAuth";
-import { useAuth } from "@/components/AuthProvider";
 import { AllergyPicker } from "@/components/AllergyPicker";
 import { TacoTagListInput } from "@/components/TacoTagListInput";
 import { PageHeader } from "@/components/PageHeader";
@@ -17,7 +15,7 @@ import {
 import { nootrApi } from "@/lib/api";
 import { CountryOptions } from "@/components/CountryOptions";
 import type { Profile } from "@/lib/types";
-import { siteUrl } from "@/lib/site";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 
 function mergeUnique(a: string[], b: string[]): string[] {
   const merged = [...a];
@@ -27,16 +25,20 @@ function mergeUnique(a: string[], b: string[]): string[] {
   return merged;
 }
 
+type Tab = "metas" | "preferencias";
+
+const TABS: { id: Tab; label: string }[] = [
+  { id: "metas", label: "Calorias e macros" },
+  { id: "preferencias", label: "Preferências" },
+];
+
 function PerfilContent({ token }: { token: string }) {
-  const { signOut } = useAuth();
+  const [tab, setTab] = useState<Tab>("metas");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
-  const [confirmingDelete, setConfirmingDelete] = useState(false);
-  const [deleting, setDeleting] = useState(false);
-  const [deleteError, setDeleteError] = useState("");
 
   const [calState, setCalState] = useState<CalorieCalculatorState>(CALORIE_CALCULATOR_DEFAULT);
   const [macroMode, setMacroMode] = useState<"percent" | "per_kg">("percent");
@@ -125,23 +127,8 @@ function PerfilContent({ token }: { token: string }) {
     }
   }
 
-  async function handleDeleteAccount() {
-    setConfirmingDelete(false);
-    setDeleting(true);
-    setDeleteError("");
-    try {
-      await nootrApi.deleteAccount(token);
-      await signOut();
-      window.location.href = siteUrl("/"); // conta excluída: volta pro site de vendas
-    } catch (err) {
-      setDeleteError(err instanceof Error ? err.message : "Não consegui excluir a conta agora.");
-      setDeleting(false);
-    }
-  }
+  if (loading) return <NootrLoader message={LOADING.perfil} />;
 
-  if (loading) return <SkeletonPage cards={3} />;
-
-  const currentPlan = profile?.plan ?? "basic";
   const currentCountry = profile?.country ?? "BR";
 
   // No modo g/kg os percentuais não governam nada, então não faz sentido
@@ -175,79 +162,88 @@ function PerfilContent({ token }: { token: string }) {
       />
 
       {/* Plano */}
-      <section
-        className="card card-sheen rise-in mt-8 flex flex-wrap items-center justify-between gap-4 transition-all duration-300"
-        style={{ animationDelay: "0.05s" }}
-      >
+      <section className="card rise-in mt-8 flex flex-wrap items-center justify-between gap-4 py-4">
         <div className="flex items-center gap-3">
-          <span className="icon-badge">
-            <Icon name="crown" size={18} />
+          <span className="icon-plain">
+            <Icon name="crown" size={32} />
           </span>
           <div>
             <p className="text-sm text-nootr-white">
-              Plano <span className="font-semibold text-nootr-orangeSoft">{currentPlan === "pro" ? "Pro" : "Basic"}</span>
+              Plano{" "}
+              <span className="font-semibold text-nootr-orangeSoft">
+                {profile?.billing_cycle === "anual" ? "anual" : "mensal"}
+              </span>
             </p>
-            <p className="text-xs text-nootr-muted">
-              {currentPlan === "pro"
-                ? "Todos os recursos liberados."
-                : "Desbloqueie dietas por dia, geração por IA e importação."}
-            </p>
+            <p className="text-xs text-nootr-muted">Todos os recursos liberados.</p>
           </div>
         </div>
-        {currentPlan === "basic" ? (
-          <Link href="/plano" className="btn-primary px-4 py-1.5 text-xs">
-            <Icon name="sparkle" size={14} /> Fazer upgrade
-          </Link>
-        ) : (
-          <Link href="/plano" className="btn-ghost text-xs">
-            Alterar plano →
-          </Link>
-        )}
+        <Link href="/plano" className="btn-ghost tap text-xs">
+          Assinatura →
+        </Link>
       </section>
 
-      {/* Dados corporais + fórmula */}
-      <section className="card card-sheen rise-in mt-6 space-y-6" style={{ animationDelay: "0.1s" }}>
-        <SectionHeader
-          icon="flame"
-          title="Calorias e metabolismo"
-          subtitle="Defina sua meta manualmente ou deixe o Nootr calcular a partir dos seus dados."
-        />
-        <CalorieCalculator state={calState} onChange={patchCal} />
+      {/* Duas abas, cada uma com o seu botão de salvar. As duas ficam montadas,
+          então trocar de aba não perde o que ainda não foi salvo. */}
+      <div
+        role="tablist"
+        aria-label="Seções do perfil"
+        className="mt-6 grid grid-cols-2 gap-1 rounded-full border border-nootr-line bg-nootr-card p-1"
+      >
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`painel-${t.id}`}
+            onClick={() => setTab(t.id)}
+            className={`rounded-full px-3 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
+              tab === t.id ? "bg-nootr-orange text-nootr-white" : "text-nootr-muted hover:text-nootr-white"
+            }`}
+          >
+            {t.label}
+          </button>
+        ))}
+      </div>
 
-        {/* Distribuição de macros (%) */}
-        <div className="border-t border-nootr-line pt-6">
-          <SectionHeader
-            icon="pie"
-            title="Distribuição de macros"
-            subtitle="Escolha a forma de calcular e como distribuir os macronutrientes."
-          />
+      <div id="painel-metas" role="tabpanel" aria-labelledby="tab-metas" hidden={tab !== "metas"}>
+        <div className="mt-6 space-y-5">
+          {/* Dados corporais + fórmula */}
+          <section className="card space-y-6">
+            <SectionHeader
+              icon="flame"
+              title="Calorias e metabolismo"
+              subtitle="Defina sua meta manualmente ou deixe o Nootr calcular a partir dos seus dados."
+            />
+            <CalorieCalculator state={calState} onChange={patchCal} />
+          </section>
 
-          {/* g/kg é do Pro: no Basic a opção aparece com cadeado (convite pro
-              upgrade) em vez de sumir, e o backend também força percent nesse
-              caso (ver routes/nootr/profile.py). */}
+          {/* Distribuição de macros (%) */}
+          <section className="card">
+            <SectionHeader
+              icon="pie"
+              title="Distribuição de macros"
+              subtitle="Escolha a forma de calcular e como distribuir os macronutrientes."
+            />
+
           <div className="mt-4 flex flex-wrap gap-2">
             {[
               { id: "percent" as const, label: "Por percentual" },
               { id: "per_kg" as const, label: "Por g/kg de peso" },
-            ].map((opt) => {
-              const locked = opt.id === "per_kg" && profile?.plan !== "pro";
-              return (
-                <button
-                  key={opt.id}
-                  type="button"
-                  onClick={() => !locked && setMacroMode(opt.id)}
-                  disabled={locked}
-                  title={locked ? "Disponível no Pro" : undefined}
-                  className={`chip inline-flex items-center gap-1.5 ${macroMode === opt.id ? "chip-active" : ""} ${locked ? "cursor-not-allowed opacity-60" : ""}`}
-                >
-                  {opt.label}
-                  {locked && <Icon name="lock" size={11} />}
-                </button>
-              );
-            })}
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMacroMode(opt.id)}
+                className={`chip ${macroMode === opt.id ? "chip-active" : ""}`}
+              >
+                {opt.label}
+              </button>
+            ))}
           </div>
 
-          {macroMode === "per_kg" && profile?.plan === "pro" ? (
+          {macroMode === "per_kg" ? (
             <div className="mt-5 rounded-xl bg-nootr-black/40 p-4">
               {profile?.weight_kg ? (
                 <>
@@ -282,82 +278,62 @@ function PerfilContent({ token }: { token: string }) {
           </p>
           </>
           )}
-        </div>
+          </section>
 
-        {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
-        {savedMsg && (
-          <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
-            <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
-            {savedMsg}
-          </p>
-        )}
-
-        <div className="flex flex-wrap items-center justify-between gap-3 border-t border-nootr-line pt-5">
-          <div className="space-y-1">
-            {profile?.target_calories ? (
-              <p className="text-sm text-nootr-muted">
-                Alvo atual:{" "}
-                <span className="font-display text-2xl text-nootr-white">
-                  {Math.round(profile.target_calories)}
-                </span>{" "}
-                kcal/dia
-              </p>
-            ) : (
-              <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
-            )}
-            {/* Só aparece com alteração ainda não salva que muda o alvo. */}
-            {newTarget !== null && newTarget !== currentTarget && (
-              <p className="text-sm text-nootr-muted">
-                Novo Alvo:{" "}
-                <span className="font-display text-2xl text-nootr-orangeSoft">{newTarget}</span> kcal/dia
+          <section className="card space-y-4">
+            {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
+            {savedMsg && (
+              <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
+                <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
+                {savedMsg}
               </p>
             )}
-          </div>
-          <button onClick={handleSave} disabled={saving} className="btn-primary">
-            {saving ? "Salvando…" : "Salvar perfil"}
-          </button>
-        </div>
-      </section>
 
-      <PreferencesSection token={token} />
-
-      {/* Zona de risco: mesmo padrão de confirmação inline usado no "Reiniciar
-          Noo" (ver NooChat.tsx), nunca window.confirm() nativo. */}
-      <section className="card card-sheen mt-6" style={{ animationDelay: "0.15s" }}>
-        <p className="text-sm font-semibold text-nootr-white">Excluir conta</p>
-        <p className="mt-1 text-xs text-nootr-muted">
-          Apaga sua dieta, preferências, conversas com o Noo, alimentos e receitas próprias, e o
-          login. Não tem como desfazer.
-        </p>
-        {deleteError && <p className="mt-2 text-xs text-nootr-orangeSoft">{deleteError}</p>}
-        {confirmingDelete ? (
-          <div className="mt-3 rounded-lg bg-nootr-ember/25 px-3.5 py-3">
-            <p className="text-sm text-nootr-white">Tem certeza? Isso não pode ser desfeito.</p>
-            <div className="mt-2.5 flex gap-2">
-              <button
-                type="button"
-                onClick={handleDeleteAccount}
-                disabled={deleting}
-                className="rounded-lg bg-nootr-orange px-3 py-1.5 text-xs font-semibold text-nootr-white transition-colors hover:bg-nootr-orangeDeep disabled:opacity-50"
-              >
-                {deleting ? "Excluindo…" : "Sim, excluir minha conta"}
-              </button>
-              <button type="button" onClick={() => setConfirmingDelete(false)} className="btn-ghost px-3 py-1.5 text-xs">
-                Cancelar
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                {profile?.target_calories ? (
+                  <p className="text-sm text-nootr-muted">
+                    Alvo atual:{" "}
+                    <span className="font-display text-2xl text-nootr-white">
+                      {Math.round(profile.target_calories)}
+                    </span>{" "}
+                    kcal/dia
+                  </p>
+                ) : (
+                  <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
+                )}
+                {/* Só aparece com alteração ainda não salva que muda o alvo. */}
+                {newTarget !== null && newTarget !== currentTarget && (
+                  <p className="text-sm text-nootr-muted">
+                    Novo Alvo:{" "}
+                    <span className="font-display text-2xl text-nootr-orangeSoft">{newTarget}</span> kcal/dia
+                  </p>
+                )}
+              </div>
+              <button onClick={handleSave} disabled={saving} className="btn-primary w-full sm:w-auto">
+                {saving ? "Salvando…" : "Salvar perfil"}
               </button>
             </div>
-          </div>
-        ) : (
-          <button
-            type="button"
-            onClick={() => setConfirmingDelete(true)}
-            className="btn-ghost mt-3 px-3 py-1.5 text-xs text-nootr-orangeSoft"
-          >
-            Excluir conta
-          </button>
-        )}
-      </section>
+          </section>
+        </div>
+      </div>
+
+      <div id="painel-preferencias" role="tabpanel" aria-labelledby="tab-preferencias" hidden={tab !== "preferencias"}>
+        <div className="mt-6">
+          <PreferencesSection token={token} />
+        </div>
+      </div>
     </div>
+  );
+}
+
+/** Quantos itens a pessoa já marcou, no canto do cartão. */
+function Count({ value }: { value: number }) {
+  if (value === 0) return null;
+  return (
+    <span className="num rounded-full bg-nootr-black px-2.5 py-1 text-[11px]" aria-label={`${value} selecionados`}>
+      {value}
+    </span>
   );
 }
 
@@ -410,70 +386,80 @@ function PreferencesSection({ token }: { token: string }) {
     }
   }
 
+  if (loading) return <NootrLoader compact message={LOADING.preferencias} />;
+
+  // Um assunto por cartão. Eles não têm animação de entrada de propósito: ela
+  // faria a lista da busca abrir por trás do cartão seguinte.
   return (
-    <section className="card card-sheen rise-in mt-6 space-y-6" style={{ animationDelay: "0.15s" }}>
-      <SectionHeader
-        icon="heart"
-        title="Preferências alimentares"
-        subtitle="Ajudam o Nootr a buscar substituições próximas da sua realidade. Quanto mais informações, melhor o resultado."
-      />
+    <div className="space-y-5">
+      <p className="px-1 text-sm leading-relaxed text-nootr-muted">
+        Ajudam o Nootr a buscar substituições próximas da sua realidade. Quanto mais informações, melhor o
+        resultado.
+      </p>
 
-      {loading ? (
-        <p className="text-sm text-nootr-muted">Carregando…</p>
-      ) : (
-        <>
-          <AllergyPicker
-            label="Alergias | Intolerâncias"
-            hint="Marque o que você tem. Esses itens nunca serão sugeridos nas trocas."
-            value={allergies}
-            onChange={setAllergies}
-          />
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="shield"
+          title="Alergias | Intolerâncias"
+          subtitle="Marque o que você tem. Esses itens nunca serão sugeridos nas trocas."
+          right={<Count value={allergies.length} />}
+        />
+        <AllergyPicker bare label="Alergias | Intolerâncias" value={allergies} onChange={setAllergies} />
+      </section>
 
-          <div className="h-px w-full bg-gradient-to-r from-transparent via-nootr-orange to-transparent" />
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="ban"
+          title="Aversão | Não gosto"
+          subtitle="Busque os alimentos. Eles não serão sugeridos nas trocas."
+          right={<Count value={dislikes.length} />}
+        />
+        <TacoTagListInput bare token={token} label="Aversão | Não gosto" value={dislikes} onChange={setDislikes} />
+      </section>
 
-          <div className="grid gap-6 sm:grid-cols-2">
-            <TacoTagListInput
-              token={token}
-              label="Aversão | Não gosto"
-              hint="Busque os alimentos. Eles não serão sugeridos nas trocas."
-              value={dislikes}
-              onChange={setDislikes}
-            />
-            <TacoTagListInput
-              token={token}
-              label="Gosto | Costumo ter em casa"
-              hint="Esses itens escolhidos serão priorizados nas escolhas do Nootr"
-              value={likesPantry}
-              onChange={setLikesPantry}
-            />
-          </div>
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="heart"
+          title="Gosto | Costumo ter em casa"
+          subtitle="Esses itens escolhidos serão priorizados nas escolhas do Nootr"
+          right={<Count value={likesPantry.length} />}
+        />
+        <TacoTagListInput
+          bare
+          token={token}
+          label="Gosto | Costumo ter em casa"
+          value={likesPantry}
+          onChange={setLikesPantry}
+        />
+      </section>
 
-          <div>
-            <label className="label-caps" htmlFor="perfil-notes">Observações</label>
-            <p className="mb-1.5 text-xs text-nootr-faint">Escreva aqui detalhes que ajudem o Nootr a escolher melhor as substituições.</p>
-            <textarea
-              id="perfil-notes"
-              className="input-field min-h-[80px]"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: prefiro refeições rápidas de preparar, evito frituras à noite..."
-            />
-          </div>
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="pencil"
+          title="Observações"
+          subtitle="Escreva aqui detalhes que ajudem o Nootr a escolher melhor as substituições."
+        />
+        <textarea
+          aria-label="Observações"
+          className="input-field min-h-[110px]"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Ex: prefiro refeições rápidas de preparar, evito frituras à noite..."
+        />
+      </section>
 
-          {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
-          {savedMsg && (
-            <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
-              <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
-              {savedMsg}
-            </p>
-          )}
-
-          <button onClick={handleSave} disabled={saving} className="btn-primary">
-            {saving ? "Salvando…" : "Salvar preferências"}
-          </button>
-        </>
+      {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
+      {savedMsg && (
+        <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
+          <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
+          {savedMsg}
+        </p>
       )}
-    </section>
+
+      <button onClick={handleSave} disabled={saving} className="btn-primary w-full py-3">
+        {saving ? "Salvando…" : "Salvar preferências"}
+      </button>
+    </div>
   );
 }
 
@@ -489,7 +475,7 @@ function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; f
       className="relative h-32 w-32 shrink-0 rounded-full transition-shadow duration-500"
       style={{
         background: gradient,
-        boxShadow: complete ? "0 0 34px rgba(138,30,50,0.32)" : "0 0 0 rgba(0,0,0,0)",
+        boxShadow: complete ? "0 0 34px rgba(247,98,21,0.28)" : "0 0 0 rgba(0,0,0,0)",
       }}
     >
       <div className="absolute inset-[11px] flex flex-col items-center justify-center rounded-full border border-nootr-line/60 bg-nootr-black">
@@ -550,7 +536,11 @@ function MacroPctInput({
 }
 
 export default function PerfilPage() {
-  return <RequireAuth>{(token) => <PerfilContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NootrLoader message={LOADING.perfil} />}>
+      {(token) => <PerfilContent token={token} />}
+    </RequireAuth>
+  );
 }
 
 // Espelha energy.macro_targets_from_weight (backend) pra atualizar os

@@ -7,8 +7,8 @@ precisão, e o Noo é o caminho conversacional que faz as três de uma vez. A
 pessoa descreve em texto livre o que mudou em QUALQUER combinação de refeições
 e ele aplica tudo junto (ver diet_engine.apply_changes), explicando o que fez.
 
-Limite diário por plano (ver services/plan_limits.NOO_DAILY_MESSAGES): cada
-mensagem é uma chamada de IA, então nem o Pro é ilimitado aqui.
+Limite diário por conta (ver services/limits.DAILY_AI_USES): cada mensagem é
+uma chamada de IA, e o teto é o mesmo das funções manuais.
 """
 import base64
 import re
@@ -18,9 +18,10 @@ from pydantic import BaseModel, Field
 
 from backend.app.auth import CurrentUser, CurrentUserDep
 from backend.app.services import (
-    ai, day_topup, diet_engine, energy, food_matcher, plan_limits, repository,
+    ai, day_topup, diet_engine, energy, food_matcher, limits, repository,
 )
 from backend.app.routes.nootr.diets import FoodIn
+from backend.app.services.locks import one_at_a_time
 from backend.app.services.nutrition import resolve_food
 from backend.app.services.portion import parse_portion
 
@@ -272,22 +273,20 @@ def _day_gap_note(result: dict) -> str | None:
 
 @router.get("")
 def get_conversation(user: CurrentUser = CurrentUserDep):
-    """Conversa de hoje + quanto ainda resta de mensagens no plano.
+    """Conversa de hoje + quanto ainda resta de mensagens.
 
     `already_eaten_ids`: `None` quando ainda não perguntamos quais refeições
     já rolaram hoje (o front mostra o checklist inicial nesse caso, ver
     components/NooChat.tsx), uma lista (mesmo vazia) quando já perguntamos.
     """
-    profile = repository.get_profile(user)
     day_plan = repository.get_or_create_day_plan(user)
     used = (day_plan or {}).get("noo_messages_used") or 0
-    limit = plan_limits.noo_daily_limit(profile, (day_plan or {}).get("noo_reset_count") or 0)
+    limit = limits.daily_ai_limit((day_plan or {}).get("noo_reset_count") or 0)
     return {
         "messages": repository.list_noo_messages_today(user),
         "used": used,
         "limit": limit,
         "remaining": max(limit - used, 0),
-        "plan": (profile or {}).get("plan", "basic"),
         "already_eaten_ids": (day_plan or {}).get("noo_already_eaten"),
     }
 
@@ -326,24 +325,26 @@ def send_message(body: NooMessageIn, user: CurrentUser = CurrentUserDep):
     template, igual às substituições manuais) e a resposta já volta com o dia
     ajustado e o diff do que mudou.
     """
-    return _run_turn(body.text, user)
+    with one_at_a_time(user.id, "ia"):
+        return _run_turn(body.text, user)
 
 
 @router.post("/audio")
 async def send_audio(file: UploadFile = File(...), user: CurrentUser = CurrentUserDep):
     """
-    Mesmo turno de conversa, só que falado (recurso do Pro, ver
-    plan_limits.NOO_AUDIO_PLANS): o áudio é transcrito e o texto segue
+    Mesmo turno de conversa, só que falado: o áudio é transcrito e o texto segue
     EXATAMENTE o mesmo caminho de uma mensagem digitada, inclusive
     consumindo uma mensagem do limite do dia.
 
-    O áudio em si não é guardado em lugar nenhum: só a transcrição vira
-    mensagem da conversa. A resposta devolve `transcript` pro chat mostrar
-    o que foi entendido (a pessoa precisa poder conferir e corrigir).
+    A transcrição vira a mensagem e o áudio fica junto dela (a limpeza do
+    banco apaga os dois em até 48h). A resposta devolve `transcript` pro chat
+    mostrar o que foi entendido (a pessoa precisa poder conferir e corrigir).
     """
-    profile = repository.get_profile(user)
-    if not plan_limits.can_use_noo_audio(profile):
-        raise HTTPException(status_code=403, detail="Mandar áudio pro Noo é um recurso do plano Pro.")
+    with one_at_a_time(user.id, "ia"):
+        return await _audio_turn(file, user)
+
+
+async def _audio_turn(file: UploadFile, user: CurrentUser) -> dict:
     # O MediaRecorder do navegador manda o codec junto ("audio/webm;codecs=opus"),
     # o tipo base é o que interessa aqui e é o que o Gemini espera.
     mime = (file.content_type or "").split(";")[0].strip().lower()
@@ -362,7 +363,7 @@ async def send_audio(file: UploadFile = File(...), user: CurrentUser = CurrentUs
     day_plan = repository.get_or_create_day_plan(user)
     if day_plan is None:
         raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
-    _check_daily_limit(profile, day_plan)
+    limits.check_daily_ai(day_plan)
 
     try:
         transcript = ai.transcribe_audio(raw, mime)
@@ -375,53 +376,34 @@ async def send_audio(file: UploadFile = File(...), user: CurrentUser = CurrentUs
         raise HTTPException(status_code=422, detail="Não consegui entender o áudio. Tenta de novo?")
 
     # O áudio vai junto da mensagem pra pessoa conseguir reouvir o que ela
-    # mesma falou (estilo WhatsApp) e conferir contra a transcrição. Some com
-    # a conversa no fim do dia, ver repository.insert_noo_message.
+    # mesma falou (estilo WhatsApp) e conferir contra a transcrição.
     audio_url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
-    result = _run_turn(transcript, user, profile=profile, audio=audio_url)
+    result = _run_turn(transcript, user, audio=audio_url)
     return {**result, "transcript": transcript, "audio": audio_url}
 
 
-def _check_daily_limit(profile: dict | None, day_plan: dict) -> tuple[int, int]:
-    """(usadas, limite) do dia, levantando 403 se a pessoa já bateu o teto."""
-    used = day_plan.get("noo_messages_used") or 0
-    limit = plan_limits.noo_daily_limit(profile, day_plan.get("noo_reset_count") or 0)
-    if used >= limit:
-        raise HTTPException(
-            status_code=403,
-            detail=(
-                f"Você usou suas {limit} mensagens do Noo hoje. "
-                + ("O limite renova amanhã, ou reinicie o Noo pra ganhar mais uma (até o teto do dia)."
-                   if plan_limits.is_pro(profile)
-                   else "No Pro são 20 por dia (+5 reiniciando), com um modelo de IA mais avançado.")
-            ),
-        )
-    return used, limit
-
-
-def _run_turn(
-    text: str, user: CurrentUser, profile: dict | None = None, audio: str | None = None,
-) -> dict:
+def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     """
     O turno de conversa em si, compartilhado pelo texto digitado e pelo áudio
     transcrito (ver send_message/send_audio): a partir daqui os dois são
     exatamente a mesma coisa, uma mensagem de texto da pessoa.
     """
-    if profile is None:
-        profile = repository.get_profile(user)
+    profile = repository.get_profile(user)
     day_plan = repository.get_or_create_day_plan(user)
     if day_plan is None:
         raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
 
-    used, limit = _check_daily_limit(profile, day_plan)
+    used, limit = limits.check_daily_ai(day_plan)
 
     prefs = repository.get_preferences(user) or {}
     country = (profile or {}).get("country") or "BR"
     targets = _targets_for(profile, day_plan)
 
+    # Só as mensagens mais recentes vão pra IA: o histórico é texto que a
+    # própria conta grava, sem teto ele viraria custo sem limite.
     history = [
-        {"role": m["role"], "text": m["text"]}
-        for m in repository.list_noo_messages_today(user)
+        {"role": m["role"], "text": m["text"][:2000]}
+        for m in repository.list_noo_messages_today(user)[-40:]
     ] + [{"role": "user", "text": text}]
 
     # Casa os nomes de refeição que o Noo citou com as refeições reais.
@@ -716,7 +698,7 @@ def _run_turn(
     # mostrando exatamente o que a pessoa viu quando o ajuste foi feito.
     repository.insert_noo_message(user, "assistant", reply, day_view)
     new_used = used + 1
-    repository.record_noo_message_used(user, day_plan["id"], new_used)
+    repository.record_ai_use(user, day_plan["id"], new_used)
     return {
         "reply": reply,
         "day": day_view,
@@ -733,11 +715,10 @@ def reset_noo(user: CurrentUser = CurrentUserDep):
     hoje, voltando a dieta pra porção original (ver repository.reset_day_plan).
     Pode ser feito quantas vezes a pessoa quiser, mas só rende +1 mensagem no
     limite diário até um teto por plano (NÃO devolve as mensagens já gastas,
-    ver record_noo_message_used, senão reiniciar viraria um jeito de furar o
+    ver repository.record_ai_use, senão reiniciar viraria um jeito de furar o
     limite).
     """
     repository.delete_noo_messages_today(user)
-    profile = repository.get_profile(user)
     day_plan = repository.get_or_create_day_plan(user)
     reset_count = 0
     used = 0
@@ -746,5 +727,5 @@ def reset_noo(user: CurrentUser = CurrentUserDep):
         reset_count = (day_plan.get("noo_reset_count") or 0) + 1
         repository.reset_day_plan(user, day_plan["id"], original, reset_count)
         used = day_plan.get("noo_messages_used") or 0
-    limit = plan_limits.noo_daily_limit(profile, reset_count)
+    limit = limits.daily_ai_limit(reset_count)
     return {"ok": True, "remaining": max(limit - used, 0), "limit": limit}

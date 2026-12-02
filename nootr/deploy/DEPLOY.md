@@ -34,6 +34,14 @@ anon key + o token do usuário.
    #   NEXT_PUBLIC_NOOTR_API_URL=https://nootr-api.nutrirpicarras.com.br
    #   NEXT_PUBLIC_SUPABASE_URL=https://wdzzipprerboclayrcvw.supabase.co
    #   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>
+   #   Endereços do site e do app (sem barra no fim). O sitemap, o robots.txt e a
+   #   imagem de compartilhamento usam o endereço do site:
+   #   NEXT_PUBLIC_SITE_URL=https://<dominio-do-site>
+   #   NEXT_PUBLIC_APP_URL=https://app.<dominio-do-site>
+   #   Opcional, liga o Google Analytics e o aviso de cookies:
+   #   NEXT_PUBLIC_GA_ID=G-XXXXXXXXXX
+   # Recomendado pelo Next para otimizar imagens em produção:
+   #   npm install sharp
    npm run build
    ```
 
@@ -45,6 +53,7 @@ anon key + o token do usuário.
    # .env de produção (nootr/.env):
    #   SUPABASE_URL=https://wdzzipprerboclayrcvw.supabase.co
    #   SUPABASE_ANON_KEY=<anon key>
+   #   (pagamento: ver deploy/STRIPE.md)
    #   EXTRA_CORS_ORIGINS=https://nootr.nutrirpicarras.com.br
    ```
 

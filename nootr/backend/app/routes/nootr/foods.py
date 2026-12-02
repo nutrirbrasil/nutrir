@@ -21,7 +21,7 @@ def search_foods(
 ):
     """
     Busca alimentos na TACO + itens próprios do usuário (cadastrados à mão via
-    "Adicionar novo alimento"). Valores por 100g.
+    "Criar novo alimento"). Valores por 100g.
 
     A busca na TACO é local (em memória); as duas buscas de alimentos
     customizados são chamadas de rede ao Supabase, sem dependência entre si,
@@ -49,6 +49,7 @@ def search_foods(
                 "protein_g": f.protein_g,
                 "carbs_g": f.carbs_g,
                 "fat_g": f.fat_g,
+                "portion_g": None,
                 "pending_approval": False,
             }
             for f in taco_results
@@ -63,6 +64,7 @@ def search_foods(
                 "protein_g": c["protein_100g"],
                 "carbs_g": c["carbs_100g"],
                 "fat_g": c["fat_100g"],
+                "portion_g": c.get("portion_g"),
                 "pending_approval": c["status"] == "pending",
             }
             for c in custom_results
@@ -78,6 +80,9 @@ class CustomFoodIn(BaseModel):
     fat_100g: float = Field(ge=0, le=100)
     fiber_100g: float | None = Field(default=None, ge=0, le=100)
     sodium_100mg: float | None = Field(default=None, ge=0, le=30000)
+    # Peso da porção que a pessoa usou pra informar os valores. Os macros
+    # continuam por 100g, isto é só o que a tela mostra e pré-preenche.
+    portion_g: float | None = Field(default=None, gt=0, le=3000)
 
 
 @router.get("/custom")
@@ -94,6 +99,16 @@ def create_custom_food(body: CustomFoodIn, user: CurrentUser = CurrentUserDep):
     manual (mesmo processo curado de taco_extra.csv).
     """
     return repository.insert_custom_food(user, body.model_dump())
+
+
+@router.put("/custom/{food_id}")
+def update_custom_food(food_id: str, body: CustomFoodIn, user: CurrentUser = CurrentUserDep):
+    """Edita um alimento próprio. Não mexe em dietas já salvas (elas copiam os valores)."""
+    # exclude_unset: o formulário não edita fibra e sódio, então não os apaga.
+    updated = repository.update_custom_food(user, food_id, body.model_dump(exclude_unset=True))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Alimento não encontrado")
+    return updated
 
 
 @router.delete("/custom/{food_id}")

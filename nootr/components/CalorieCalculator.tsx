@@ -24,6 +24,17 @@ export const CALORIE_CALCULATOR_DEFAULT: CalorieCalculatorState = {
   manualCalories: "",
 };
 
+// Mesmos limites do servidor (ProfileUpdate). Os pisos pegam o erro comum de
+// digitar a altura em metros ("1,83" em vez de 183).
+const WEIGHT_RANGE = { min: 20, max: 500 };
+const HEIGHT_RANGE = { min: 50, max: 260 };
+const AGE_RANGE = { min: 10, max: 120 };
+const KCAL_MAX = 10000;
+
+function parseNumber(text: string): number {
+  return parseFloat(text.replace(",", "."));
+}
+
 const ACTIVITY_OPTIONS: { id: ActivityLevel; label: string; hint: string }[] = [
   { id: "sedentario", label: "Sedentário", hint: "Pouco ou nenhum exercício" },
   { id: "leve", label: "Leve", hint: "Exercício de 2-4x na semana e trabalho com pouco movimento durante o dia" },
@@ -87,6 +98,37 @@ export function calorieCalculatorTarget(state: CalorieCalculatorState): number |
     bmr = 447.593 + 9.247 * weight + 3.098 * height - 4.33 * age;
   }
   return roundHalfEven(bmr * ACTIVITY_FACTORS[state.activity]);
+}
+
+/** Tudo o que a tela mostra está preenchido ou escolhido (não confere os
+ * valores, ver `calorieCalculatorProblems`). Em "Definir manualmente" o nível de
+ * atividade não é pedido. */
+export function calorieCalculatorFilled(state: CalorieCalculatorState): boolean {
+  const body = !!state.sex && !!state.age.trim() && !!state.weight.trim() && !!state.height.trim();
+  return state.formula === "manual" ? body && !!state.manualCalories.trim() : body && !!state.activity;
+}
+
+/** Valores fora do que o servidor aceita (mesmos limites de ProfileUpdate,
+ * backend/app/routes/nootr/profile.py). Vazio quando está tudo certo. */
+export function calorieCalculatorProblems(state: CalorieCalculatorState): string[] {
+  const problems: string[] = [];
+  const age = parseInt(state.age, 10);
+  const weight = parseNumber(state.weight);
+  const height = parseNumber(state.height);
+  if (state.formula === "manual") {
+    const kcal = parseNumber(state.manualCalories);
+    if (!(kcal > 0 && kcal <= KCAL_MAX)) problems.push(`Confira as calorias: entre 1 e ${KCAL_MAX}.`);
+  }
+  if (!(age >= AGE_RANGE.min && age <= AGE_RANGE.max)) {
+    problems.push(`Confira a idade: entre ${AGE_RANGE.min} e ${AGE_RANGE.max} anos.`);
+  }
+  if (!(weight >= WEIGHT_RANGE.min && weight < WEIGHT_RANGE.max)) {
+    problems.push(`Confira o peso: use quilos, entre ${WEIGHT_RANGE.min} e ${WEIGHT_RANGE.max}. Ex: 72,5`);
+  }
+  if (!(height >= HEIGHT_RANGE.min && height < HEIGHT_RANGE.max)) {
+    problems.push(`Confira a altura: use centímetros, entre ${HEIGHT_RANGE.min} e ${HEIGHT_RANGE.max}. Ex: 175 (e não 1,75)`);
+  }
+  return problems;
 }
 
 /** Monta o patch de PUT /nootr/profile a partir do estado da calculadora. */
@@ -153,10 +195,6 @@ export function CalorieCalculator({
               onChange={(e) => onChange({ manualCalories: e.target.value })}
             />
           </div>
-          <p className="sm:col-span-2 -mt-1 text-xs text-nootr-faint">
-            Precisamos também dos seus dados corporais: as metas de proteína e gordura são
-            calculadas por quilo de peso, não pela porcentagem das calorias.
-          </p>
           <div>
             <p className="label-caps">Sexo</p>
             <div className="flex gap-2" role="group" aria-label="Sexo">
@@ -181,7 +219,7 @@ export function CalorieCalculator({
               id="calorie-calc-age"
               className="input-field"
               inputMode="numeric"
-              placeholder="anos"
+              placeholder="Ex: 27"
               value={state.age}
               onChange={(e) => onChange({ age: e.target.value })}
             />
@@ -250,7 +288,7 @@ export function CalorieCalculator({
               id="calorie-calc-age"
               className="input-field"
               inputMode="numeric"
-              placeholder="anos"
+              placeholder="Ex: 27"
               value={state.age}
               onChange={(e) => onChange({ age: e.target.value })}
             />

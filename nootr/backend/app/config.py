@@ -22,14 +22,29 @@ class Settings(BaseSettings):
     # precisa entrar aqui. Ex: "https://nootr.nutrirpicarras.com.br"
     extra_cors_origins: str = ""
 
+    # Página automática com todas as rotas (/docs, /redoc, /openapi.json).
+    # Desligada por padrão, ligar só na própria máquina com API_DOCS=true.
+    api_docs: bool = False
+
     # IA de interpretação de refeição em linguagem natural.
     # Provider atual: "gemini" (grátis para testes); trocar para "claude" depois.
     ia_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.1-flash-lite"
 
+    # Pagamento (Stripe). Desligado: ninguém é cobrado nem bloqueado. Para ligar,
+    # preencher todas as variáveis abaixo e SUPABASE_SERVICE_KEY (ver deploy/STRIPE.md).
+    billing_enabled: bool = False
+    stripe_secret_key: str = ""
+    stripe_webhook_secret: str = ""
+    stripe_price_monthly: str = ""
+    stripe_price_annual: str = ""
+    # Endereço do app, para onde o Stripe devolve a pessoa depois de pagar.
+    app_url: str = "http://app.localhost:3001"
+
     # Único usuário com acesso à página /aprovar (fila de aprovação global de
-    # receitas/alimentos customizados), ver routes/nootr/admin.py.
+    # receitas/alimentos customizados), ver routes/nootr/admin.py. Também usa o
+    # app sem pagar (ver services/billing.py).
     admin_email: str = "contatonutrirbrasil@gmail.com"
 
     @property

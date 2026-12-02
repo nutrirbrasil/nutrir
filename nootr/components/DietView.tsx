@@ -1,5 +1,5 @@
 import type { Diet } from "@/lib/types";
-import { gramsSuffix } from "@/lib/units";
+import { formatQuantityWithGrams } from "@/lib/units";
 
 interface Props {
   diet: Diet;
@@ -7,6 +7,10 @@ interface Props {
 }
 
 export function DietView({ diet, date }: Props) {
+  // "2026-11-26" vira "26/11". Sem passar por Date, que mudaria o dia pelo fuso.
+  const [, month, day] = date.split("-");
+  const shortDate = day && month ? `${day}/${month}` : date;
+
   const consumedRaw = diet.meals.reduce(
     (acc, meal) => {
       meal.foods.forEach((f) => {
@@ -29,9 +33,9 @@ export function DietView({ diet, date }: Props) {
   return (
     <div className="space-y-5">
       <div className="card">
-        <div className="flex items-baseline justify-between">
+        <div className="flex items-baseline justify-between gap-3">
           <h2 className="font-display text-2xl text-nootr-white">{diet.name}</h2>
-          <p className="text-xs uppercase tracking-caps text-nootr-faint">{date}</p>
+          <p className="shrink-0 whitespace-nowrap text-xs uppercase tracking-caps text-nootr-faint">{shortDate}</p>
         </div>
         <div className="mt-6 grid grid-cols-2 gap-x-6 gap-y-5 sm:grid-cols-4">
           <MacroBar label="Calorias" current={consumed.calories} target={diet.daily_calories} unit="kcal" />
@@ -65,7 +69,7 @@ export function DietView({ diet, date }: Props) {
                 // falta o parêntese em quantidades soltas ("270g", "300
                 // mililitros"). Envolver tudo nele de novo duplicava o
                 // parêntese quando já vinha embutido.
-                const qty = `${food.quantity}${gramsSuffix(food.quantity, food.grams)}`;
+                const qty = formatQuantityWithGrams(food.quantity, food.grams);
                 const qtyDisplay = qty.endsWith(")") ? qty : `(${qty})`;
                 return (
                   <li key={`${food.name}-${i}`} className="flex items-baseline justify-between gap-4 text-sm">
@@ -80,10 +84,15 @@ export function DietView({ diet, date }: Props) {
               })}
             </ul>
             {meal.foods.length > 0 && (
-              <p className="num mt-3 border-t border-nootr-line pt-3 text-xs text-nootr-faint">
-                {Math.round(mealTotal.calories)} kcal · P {Math.round(mealTotal.protein)}g ·
-                {" "}C {Math.round(mealTotal.carbs)}g · G {Math.round(mealTotal.fat)}g
-              </p>
+              <div className="num mt-3 flex items-baseline justify-between gap-4 border-t border-nootr-line pt-3">
+                <p className="text-xs text-nootr-faint">
+                  P {Math.round(mealTotal.protein)}g · C {Math.round(mealTotal.carbs)}g · G{" "}
+                  {Math.round(mealTotal.fat)}g
+                </p>
+                <p className="shrink-0 text-sm font-semibold text-nootr-orange">
+                  {Math.round(mealTotal.calories)} kcal
+                </p>
+              </div>
             )}
           </article>
         );
@@ -92,7 +101,7 @@ export function DietView({ diet, date }: Props) {
   );
 }
 
-function MacroBar({
+export function MacroBar({
   label,
   current,
   target,

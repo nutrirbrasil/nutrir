@@ -2,11 +2,14 @@
 
 import { useEffect, useRef, useState } from "react";
 import { nootrApi } from "@/lib/api";
-import type { FoodInput, TacoFoodResult } from "@/lib/types";
-import { UNITS, toGrams, quantityLabel, parseQuantityLabel, formatQuantityWithGrams } from "@/lib/units";
+import type { CustomFoodInput, FoodInput, TacoFoodResult } from "@/lib/types";
+import {
+  UNITS, toGrams, quantityLabel, parseQuantityLabel, formatQuantityWithGrams, cleanQuantity, isVolume,
+} from "@/lib/units";
 import { useIsMobile, hasCamera } from "@/lib/device";
 import { BarcodeScanner } from "@/components/BarcodeScanner";
 import { Icon } from "@/components/Icon";
+import { CustomFoodForm } from "@/components/CustomFoodForm";
 
 export interface AddedFood {
   taco_id: number | null; // null = alimento customizado (código de barras)
@@ -140,14 +143,6 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
   const [unitId, setUnitId] = useState("g");
   const boxRef = useRef<HTMLDivElement>(null);
 
-  const [newName, setNewName] = useState("");
-  const [newKcal, setNewKcal] = useState("");
-  const [newProtein, setNewProtein] = useState("");
-  const [newCarbs, setNewCarbs] = useState("");
-  const [newFat, setNewFat] = useState("");
-  const [newSaving, setNewSaving] = useState(false);
-  const [newError, setNewError] = useState("");
-
   useEffect(() => {
     if (selected || query.trim().length < 2) {
       setResults([]);
@@ -203,49 +198,18 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
     }
   }
 
-  async function createNewFood() {
-    setNewError("");
-    const kcal = parseFloat(newKcal.replace(",", "."));
-    const protein = parseFloat(newProtein.replace(",", ".")) || 0;
-    const carbs = parseFloat(newCarbs.replace(",", ".")) || 0;
-    const fat = parseFloat(newFat.replace(",", ".")) || 0;
-    if (!newName.trim()) {
-      setNewError("Dê um nome para o alimento.");
-      return;
-    }
-    if (!(kcal >= 0)) {
-      setNewError("Informe as calorias por 100g.");
-      return;
-    }
-    setNewSaving(true);
-    try {
-      const created = await nootrApi.createCustomFood(token, {
-        name: newName.trim(),
-        kcal_100g: kcal,
-        protein_100g: protein,
-        carbs_100g: carbs,
-        fat_100g: fat,
-      });
-      setSelected({
-        taco_id: null,
-        name: created.name,
-        kcal_100g: created.kcal_100g,
-        protein_100g: created.protein_100g,
-        carbs_100g: created.carbs_100g,
-        fat_100g: created.fat_100g,
-      });
-      setUnitId("g");
-      setQuantity("100");
-      setNewName("");
-      setNewKcal("");
-      setNewProtein("");
-      setNewCarbs("");
-      setNewFat("");
-    } catch (err) {
-      setNewError(err instanceof Error ? err.message : "Não deu para salvar o alimento. Tente de novo.");
-    } finally {
-      setNewSaving(false);
-    }
+  async function createNewFood(input: CustomFoodInput) {
+    const created = await nootrApi.createCustomFood(token, input);
+    setSelected({
+      taco_id: null,
+      name: created.name,
+      kcal_100g: created.kcal_100g,
+      protein_100g: created.protein_100g,
+      carbs_100g: created.carbs_100g,
+      fat_100g: created.fat_100g,
+    });
+    setUnitId("g");
+    setQuantity(String(input.portion_g ?? 100).replace(".", ","));
   }
 
   const qty = parseFloat(quantity.replace(",", ".")) || 0;
@@ -268,7 +232,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
           <button
             type="button"
             onClick={() => setSelected(null)}
-            className="text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
+            className="tap text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
           >
             trocar
           </button>
@@ -292,7 +256,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
         </div>
         {preview && (
           <p className="mt-2.5 text-xs text-nootr-muted">
-            {Math.round(preview.grams)}g · ~{Math.round(preview.calories)} kcal ·{" "}
+            {!isVolume(preview.quantity_label) && `${Math.round(preview.grams)}g · `}~{Math.round(preview.calories)} kcal ·{" "}
             {preview.protein_g}g prot · {preview.carbs_g}g carb · {preview.fat_g}g gord
           </p>
         )}
@@ -323,13 +287,10 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
         )}
         <button
           type="button"
-          onClick={() => {
-            setMode("new");
-            setNewError("");
-          }}
+          onClick={() => setMode("new")}
           className={`chip ${mode === "new" ? "chip-active" : ""}`}
         >
-          + Adicionar novo alimento
+          Criar novo alimento
         </button>
       </div>
 
@@ -367,7 +328,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
                         fat_100g: food.fat_g ?? 0,
                       });
                       setUnitId("g");
-                      setQuantity("100");
+                      setQuantity(String(food.portion_g || 100).replace(".", ","));
                       setOpen(false);
                     }}
                     className="flex w-full items-baseline justify-between gap-3 px-4 py-2.5 text-left transition-colors hover:bg-nootr-ember"
@@ -376,7 +337,7 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
                       {food.name}
                       {food.custom_id && (
                         <span className="ml-1.5 text-xs text-nootr-faint">
-                          (seu{food.pending_approval ? ", pendente" : ""})
+                          (seu)
                         </span>
                       )}
                     </span>
@@ -411,36 +372,12 @@ export function FoodAdder({ token, onAdd }: { token: string; onAdd: (food: Added
       {mode === "barcode" && barcodeError && <p className="mt-2 text-xs text-nootr-orangeSoft">{barcodeError}</p>}
 
       {mode === "new" && (
-        <div className="space-y-2.5 rounded-xl bg-nootr-black p-3.5">
+        <div className="space-y-3 rounded-xl bg-nootr-black p-3.5">
           <p className="text-xs text-nootr-faint">
-            Fica salvo na sua conta e disponível pra usar de novo. Valores por 100g. Passa por uma revisão antes de entrar na base geral do Nootr.
+            Ao criar um alimento, ficará salvo automaticamente em Meus Alimentos e você pode editar a
+            qualquer momento.
           </p>
-          <div>
-            <label className="label-caps" htmlFor="food-adder-new-name">Nome</label>
-            <input id="food-adder-new-name" className="input-field" value={newName} onChange={(e) => setNewName(e.target.value)} placeholder="Ex: Bolo da vovó" />
-          </div>
-          <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div>
-              <label className="label-caps" htmlFor="food-adder-new-kcal">Kcal</label>
-              <input id="food-adder-new-kcal" className="input-field" inputMode="decimal" value={newKcal} onChange={(e) => setNewKcal(e.target.value)} placeholder="0" />
-            </div>
-            <div>
-              <label className="label-caps" htmlFor="food-adder-new-protein">Prot. (g)</label>
-              <input id="food-adder-new-protein" className="input-field" inputMode="decimal" value={newProtein} onChange={(e) => setNewProtein(e.target.value)} placeholder="0" />
-            </div>
-            <div>
-              <label className="label-caps" htmlFor="food-adder-new-carbs">Carb. (g)</label>
-              <input id="food-adder-new-carbs" className="input-field" inputMode="decimal" value={newCarbs} onChange={(e) => setNewCarbs(e.target.value)} placeholder="0" />
-            </div>
-            <div>
-              <label className="label-caps" htmlFor="food-adder-new-fat">Gord. (g)</label>
-              <input id="food-adder-new-fat" className="input-field" inputMode="decimal" value={newFat} onChange={(e) => setNewFat(e.target.value)} placeholder="0" />
-            </div>
-          </div>
-          {newError && <p className="text-xs text-nootr-orangeSoft">{newError}</p>}
-          <button type="button" onClick={createNewFood} disabled={newSaving} className="btn-primary w-full">
-            {newSaving ? "Salvando…" : "Salvar alimento"}
-          </button>
+          <CustomFoodForm submitLabel="Salvar alimento" onSubmit={createNewFood} />
         </div>
       )}
     </div>
@@ -510,15 +447,15 @@ export function AddedFoodList({
             <div className="flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="truncate text-sm text-nootr-white">{food.name}</p>
-                <p className="text-xs text-nootr-faint">{food.quantity_label} · {Math.round(food.calories)} kcal</p>
+                <p className="text-xs text-nootr-faint">{cleanQuantity(food.quantity_label)} · {Math.round(food.calories)} kcal</p>
               </div>
-              <div className="flex shrink-0 gap-3 text-xs">
+              <div className="flex shrink-0 gap-4 text-xs">
                 {onEdit && (
-                  <button type="button" onClick={() => startEdit(i, food)} className="text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
+                  <button type="button" onClick={() => startEdit(i, food)} className="tap text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
                     editar
                   </button>
                 )}
-                <button type="button" onClick={() => onRemove(i)} className="text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
+                <button type="button" onClick={() => onRemove(i)} className="tap text-nootr-muted transition-colors hover:text-nootr-orangeSoft">
                   remover
                 </button>
               </div>

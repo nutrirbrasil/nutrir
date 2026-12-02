@@ -1,13 +1,14 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { SkeletonPage } from "@/components/Skeleton";
 import { RequireAuth } from "@/components/RequireAuth";
 import { AddedFoodList, FoodAdder, addedFoodToInput, type AddedFood } from "@/components/FoodAdder";
 import { mealFoodToAdded } from "@/components/DietBuilder";
 import { PageHeader } from "@/components/PageHeader";
+import { DeleteButton } from "@/components/DeleteButton";
 import { nootrApi } from "@/lib/api";
-import type { AdminPendingDiet, AdminUserContext, CustomFood, Recipe } from "@/lib/types";
+import { FEEDBACK_LABELS, type AdminPendingDiet, type AdminUserContext, type CustomFood, type Feedback, type Recipe } from "@/lib/types";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 
 interface EditMeal {
   id: string;
@@ -89,7 +90,7 @@ function MacroRow({
         {perKg && <span className="ml-1 text-[10px] text-nootr-faint">{perKg}</span>}
       </td>
       <td className="py-1.5 pr-3 text-right tabular-nums text-nootr-muted">
-        {hasRange ? `${min}–${max}${unit}` : target != null ? `${target}${unit}` : "—"}
+        {hasRange ? `${min}–${max}${unit}` : target != null ? `${target}${unit}` : "-"}
       </td>
       <td className={`py-1.5 pr-3 text-right tabular-nums font-medium ${outOfRange ? "text-nootr-orangeSoft" : "text-nootr-white"}`}>
         {rounded}{unit}
@@ -97,7 +98,7 @@ function MacroRow({
       {/* A seta repete o que a cor diz, pra diferença continuar legível em
           preto e branco ou pra quem não distingue o laranja do cinza. */}
       <td className={`py-1.5 text-right tabular-nums ${outOfRange ? "text-nootr-orangeSoft" : "text-nootr-faint"}`}>
-        {delta == null ? "—" : delta === 0 ? "✓ 0" : `${delta > 0 ? "↑ +" : "↓ "}${delta}`}
+        {delta == null ? "-" : delta === 0 ? "✓ 0" : `${delta > 0 ? "↑ +" : "↓ "}${delta}`}
       </td>
     </tr>
   );
@@ -165,7 +166,11 @@ function DietTargetsPanel({ ctx, current }: { ctx?: AdminUserContext; current: T
  * outros usuários até serem aprovados aqui (ver repository.py).
  */
 export default function AprovarPage() {
-  return <RequireAuth>{(token) => <AprovarContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NootrLoader message={LOADING.aprovar} />}>
+      {(token) => <AprovarContent token={token} />}
+    </RequireAuth>
+  );
 }
 
 function AprovarContent({ token }: { token: string }) {
@@ -174,6 +179,7 @@ function AprovarContent({ token }: { token: string }) {
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [foods, setFoods] = useState<CustomFood[]>([]);
   const [diets, setDiets] = useState<AdminPendingDiet[]>([]);
+  const [feedback, setFeedback] = useState<Feedback[]>([]);
   const [expandedDietId, setExpandedDietId] = useState<string | null>(null);
   const [editMeals, setEditMeals] = useState<EditMeal[]>([]);
   const [savingDiet, setSavingDiet] = useState(false);
@@ -184,14 +190,16 @@ function AprovarContent({ token }: { token: string }) {
     setLoading(true);
     setError("");
     try {
-      const [r, f, d] = await Promise.all([
+      const [r, f, d, fb] = await Promise.all([
         nootrApi.admin.listPendingRecipes(token),
         nootrApi.admin.listPendingCustomFoods(token),
         nootrApi.admin.listPendingDiets(token),
+        nootrApi.admin.listFeedback(token),
       ]);
       setRecipes(r.results);
       setFoods(f.results);
       setDiets(d.results);
+      setFeedback(fb.results);
     } catch (err) {
       const msg = err instanceof Error ? err.message : "";
       if (msg.includes("403") || msg.toLowerCase().includes("restrito")) {
@@ -225,6 +233,17 @@ function AprovarContent({ token }: { token: string }) {
       await (decision === "approve" ? nootrApi.admin.approveCustomFood(token, id) : nootrApi.admin.rejectCustomFood(token, id));
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não deu para registrar a decisão do alimento. Tente de novo.");
+      load();
+    }
+  }
+
+  async function handleDeleteFeedback(id: string) {
+    if (!window.confirm("Apagar este feedback? Não dá para recuperar.")) return;
+    setFeedback((prev) => prev.filter((f) => f.id !== id));
+    try {
+      await nootrApi.admin.deleteFeedback(token, id);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não deu para apagar o feedback. Tente de novo.");
       load();
     }
   }
@@ -281,7 +300,7 @@ function AprovarContent({ token }: { token: string }) {
     }
   }
 
-  if (loading) return <SkeletonPage cards={3} />;
+  if (loading) return <NootrLoader message={LOADING.aprovar} />;
 
   if (deniedAccess) {
     return (
@@ -415,7 +434,7 @@ function AprovarContent({ token }: { token: string }) {
           <ul className="space-y-2">
             {recipes.map((r) => (
               <li key={r.id} className="rounded-lg bg-nootr-black/40 px-3.5 py-3">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
                     <p className="text-sm text-nootr-white">{r.name}</p>
                     <p className="text-xs text-nootr-faint">usuário: {r.user_email ?? r.user_id}</p>
@@ -446,7 +465,7 @@ function AprovarContent({ token }: { token: string }) {
           <ul className="space-y-2">
             {foods.map((f) => (
               <li key={f.id} className="rounded-lg bg-nootr-black/40 px-3.5 py-3">
-                <div className="flex items-start justify-between gap-3">
+                <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
                   <div className="min-w-0">
                     <p className="text-sm text-nootr-white">{f.name}</p>
                     <p className="text-xs text-nootr-faint">usuário: {f.user_email ?? f.user_id}</p>
@@ -463,6 +482,31 @@ function AprovarContent({ token }: { token: string }) {
                     </button>
                   </div>
                 </div>
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
+      <section className="card mt-6 space-y-4">
+        <p className="label-caps">Feedbacks ({feedback.length})</p>
+        {feedback.length === 0 ? (
+          <p className="text-sm text-nootr-faint">Nenhum por enquanto.</p>
+        ) : (
+          <ul className="space-y-2">
+            {feedback.map((f) => (
+              <li key={f.id} className="flex items-start justify-between gap-3 rounded-lg bg-nootr-black/40 px-3.5 py-3">
+                <div className="min-w-0">
+                  <p className="text-xs text-nootr-faint">
+                    <span className="font-semibold text-nootr-orangeSoft">{FEEDBACK_LABELS[f.kind]}</span>
+                    {" · "}
+                    {new Date(f.created_at).toLocaleDateString("pt-BR", { day: "2-digit", month: "2-digit" })}
+                    {" · "}
+                    {f.user_email ?? f.user_id}
+                  </p>
+                  <p className="mt-1 whitespace-pre-wrap break-words text-sm text-nootr-white">{f.message}</p>
+                </div>
+                <DeleteButton label="Apagar feedback" onClick={() => handleDeleteFeedback(f.id)} />
               </li>
             ))}
           </ul>

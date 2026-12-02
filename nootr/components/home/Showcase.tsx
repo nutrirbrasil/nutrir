@@ -11,7 +11,7 @@ const STEPS = [
     tab: "Montar",
     kicker: "Monte sua dieta",
     title: "Monte uma única vez e edite sempre que precisar",
-    text: "Monte sua dieta do zero com base em dados de tabelas oficiais ou importe o PDF da sua nutricionista. Se ainda não tiver dieta, ao assinar o plano Pro você recebe um plano alimentar revisado por nutricionista de brinde.",
+    text: "Monte sua dieta do zero com base em dados de tabelas oficiais ou importe o PDF da sua nutricionista. Se ainda não tiver dieta, ao assinar você recebe um plano alimentar revisado por nutricionista de brinde.",
     link: "Montar minha dieta",
   },
   {

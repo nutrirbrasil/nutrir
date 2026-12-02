@@ -2,38 +2,99 @@
 
 import { useEffect, useState } from "react";
 import { EmptyState } from "@/components/EmptyState";
-import { SkeletonCard } from "@/components/Skeleton";
 import { RequireAuth } from "@/components/RequireAuth";
 import { PageHeader } from "@/components/PageHeader";
-import { FoodAdder, AddedFoodList, addedFoodToInput, type AddedFood } from "@/components/FoodAdder";
+import { DeleteButton } from "@/components/DeleteButton";
+import { Icon } from "@/components/Icon";
+import {
+  FoodAdder,
+  AddedFoodList,
+  addedFoodToInput,
+  absoluteFoodToAdded,
+  type AddedFood,
+} from "@/components/FoodAdder";
 import { nootrApi } from "@/lib/api";
 import type { Recipe } from "@/lib/types";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 
-/** Pratos compostos salvos pelo usuário (ex: "Crepioca"), montados aqui à
- * mão com os ingredientes reais. Nascem `pending` até um admin aprovar (ver
- * /aprovar), aí viram visíveis também pra outros usuários. */
-const RECIPE_STATUS_LABEL: Record<Recipe["status"], string> = {
-  pending: "pendente",
-  approved: "aprovada",
-  rejected: "rejeitada",
-};
+/** Criar ou editar uma receita: nome e ingredientes. */
+function RecipeForm({
+  token,
+  recipe,
+  onSaved,
+  onCancel,
+}: {
+  token: string;
+  recipe?: Recipe;
+  onSaved: (saved: Recipe) => void;
+  onCancel: () => void;
+}) {
+  const [name, setName] = useState(recipe?.name ?? "");
+  const [ingredients, setIngredients] = useState<AddedFood[]>(
+    () => recipe?.ingredients.map(absoluteFoodToAdded) ?? []
+  );
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState("");
 
-function RecipeStatusBadge({ status }: { status: Recipe["status"] }) {
-  const color =
-    status === "approved" ? "text-nootr-gold" : status === "rejected" ? "text-nootr-orangeSoft" : "text-nootr-faint";
-  return <span className={`text-xs ${color}`}>{RECIPE_STATUS_LABEL[status]}</span>;
+  async function save() {
+    setError("");
+    if (!name.trim()) return setError("Dê um nome para a receita.");
+    if (ingredients.length === 0) return setError("Adicione pelo menos um ingrediente.");
+    setSaving(true);
+    try {
+      const body = { name: name.trim(), ingredients: ingredients.map(addedFoodToInput) };
+      onSaved(
+        recipe
+          ? await nootrApi.updateRecipe(token, recipe.id, body)
+          : await nootrApi.createRecipe(token, body)
+      );
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não deu para salvar a receita. Tente de novo.");
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="card space-y-4 border border-nootr-orange/40 p-4 sm:p-6">
+      <label className="block">
+        <span className="label-caps">Nome da receita</span>
+        <input className="input-field" value={name} onChange={(e) => setName(e.target.value)} placeholder="Ex: Crepioca" />
+      </label>
+      <div>
+        <p className="label-caps">Ingredientes</p>
+        <AddedFoodList
+          foods={ingredients}
+          onRemove={(i) => setIngredients((prev) => prev.filter((_, j) => j !== i))}
+          onEdit={(i, f) => setIngredients((prev) => prev.map((x, j) => (j === i ? f : x)))}
+        />
+        <div className="mt-2">
+          <FoodAdder token={token} onAdd={(f) => setIngredients((prev) => [...prev, f])} />
+        </div>
+      </div>
+      {error && <p role="alert" className="text-sm text-nootr-orangeSoft">{error}</p>}
+      <div className="flex gap-2">
+        <button type="button" onClick={save} disabled={saving} className="btn-primary flex-1">
+          {saving ? "Salvando…" : recipe ? "Salvar alterações" : "Salvar receita"}
+        </button>
+        <button type="button" onClick={onCancel} disabled={saving} className="btn-secondary">
+          Cancelar
+        </button>
+      </div>
+    </div>
+  );
 }
 
+/** Pratos compostos salvos pelo usuário (ex: "Crepioca"), montados aqui à mão
+ * com os ingredientes reais. Passam por revisão antes de aparecer pra outras
+ * pessoas (ver /aprovar), o que não é mostrado pra quem criou. */
 function ReceitasContent({ token }: { token: string }) {
   const [loading, setLoading] = useState(true);
   const [recipes, setRecipes] = useState<Recipe[]>([]);
   const [globalRecipes, setGlobalRecipes] = useState<Recipe[]>([]);
   const [error, setError] = useState("");
-
   const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState("");
-  const [newIngredients, setNewIngredients] = useState<AddedFood[]>([]);
-  const [saving, setSaving] = useState(false);
+  const [editingId, setEditingId] = useState<string | null>(null);
 
   useEffect(() => {
     let active = true;
@@ -51,6 +112,8 @@ function ReceitasContent({ token }: { token: string }) {
   }, [token]);
 
   async function handleDelete(id: string) {
+    const name = recipes.find((x) => x.id === id)?.name;
+    if (!window.confirm(`Remover "${name}"? Isso não pode ser desfeito.`)) return;
     const prev = recipes;
     setRecipes((r) => r.filter((x) => x.id !== id));
     try {
@@ -61,112 +124,84 @@ function ReceitasContent({ token }: { token: string }) {
     }
   }
 
-  async function handleCreate() {
-    setError("");
-    if (!newName.trim()) {
-      setError("Dê um nome para a receita.");
-      return;
-    }
-    if (newIngredients.length === 0) {
-      setError("Adicione pelo menos um ingrediente.");
-      return;
-    }
-    setSaving(true);
-    try {
-      const created = await nootrApi.createRecipe(token, {
-        name: newName.trim(),
-        ingredients: newIngredients.map(addedFoodToInput),
-      });
-      setRecipes((r) => [created, ...r]);
-      setNewName("");
-      setNewIngredients([]);
-      setCreating(false);
-    } catch (err) {
-      setError(err instanceof Error ? err.message : "Não deu para salvar a receita. Tente de novo.");
-    } finally {
-      setSaving(false);
-    }
-  }
-
   return (
     <div className="mx-auto max-w-3xl">
-      <PageHeader
-        icon="chef"
-        title="Minhas receitas"
-        subtitle={<>Pratos que você monta com frequência (ex: crepioca, vitamina caseira). Confirmados no &ldquo;Descrever com IA&rdquo; ou criados aqui, a próxima vez que citar o prato, o Nootr já sabe os ingredientes.</>}
-        right={
-          <button type="button" onClick={() => setCreating((v) => !v)} className={`chip shrink-0 ${creating ? "chip-active" : ""}`}>
-            {creating ? "cancelar" : "+ nova receita"}
-          </button>
-        }
-      />
+      <PageHeader icon="chef" title="Minhas receitas" compact />
 
       {loading ? (
-        <div className="mt-6"><SkeletonCard lines={2} /></div>
+        <NootrLoader compact message={LOADING.receitas} />
       ) : (
-        <div className="mt-6 space-y-6">
-          {creating && (
-            <div className="rounded-xl bg-nootr-card p-3.5 space-y-3">
-              <div>
-                <label className="label-caps">Nome da receita</label>
-                <input
-                  className="input-field"
-                  value={newName}
-                  onChange={(e) => setNewName(e.target.value)}
-                  placeholder="Ex: Crepioca"
-                />
-              </div>
-              <div>
-                <label className="label-caps">Ingredientes</label>
-                <AddedFoodList
-                  foods={newIngredients}
-                  onRemove={(i) => setNewIngredients((prev) => prev.filter((_, j) => j !== i))}
-                  onEdit={(i, f) => setNewIngredients((prev) => prev.map((x, j) => (j === i ? f : x)))}
-                />
-                <div className="mt-2">
-                  <FoodAdder token={token} onAdd={(f) => setNewIngredients((prev) => [...prev, f])} />
-                </div>
-              </div>
-              <button onClick={handleCreate} disabled={saving} className="btn-primary w-full text-sm">
-                {saving ? "Salvando…" : "Salvar receita"}
-              </button>
-            </div>
+        <div className="mt-6 space-y-4">
+          {creating ? (
+            <RecipeForm
+              token={token}
+              onSaved={(created) => {
+                setRecipes((r) => [created, ...r]);
+                setCreating(false);
+              }}
+              onCancel={() => setCreating(false)}
+            />
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                setEditingId(null);
+                setCreating(true);
+              }}
+              className="btn-primary w-full py-3 sm:w-auto"
+            >
+              <Icon name="plus" size={18} strokeWidth={2} />
+              Nova receita
+            </button>
           )}
 
           {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
 
-          {recipes.length === 0 && !creating ? (
-            <EmptyState
-              icon="chef"
-              title="Nenhuma receita salva ainda"
-              description="Quando você descrever um prato composto no Substituir (ex: crepioca, vitamina), o Nootr separa os ingredientes e oferece salvar como receita. Da próxima vez ele já reconhece na hora."
-              action={{ label: "Ir para Substituir", href: "/substituir" }}
-            />
+          {recipes.length === 0 ? (
+            !creating && (
+              <EmptyState
+                icon="chef"
+                title="Nenhuma receita salva ainda"
+                description="Salve os pratos que você faz com frequência, com os ingredientes de cada um."
+              />
+            )
           ) : (
-            <ul className="divide-y divide-nootr-line/40">
+            <ul className="space-y-3">
               {recipes.map((r) => (
-                <li
-                  key={r.id}
-                  className="px-1 py-3"
-                >
-                  <div className="flex items-center justify-between gap-3">
-                    <div className="min-w-0">
-                      <div className="flex items-center gap-2">
-                        <p className="text-sm text-nootr-white">{r.name}</p>
-                        <RecipeStatusBadge status={r.status} />
+                <li key={r.id}>
+                  {editingId === r.id ? (
+                    <RecipeForm
+                      token={token}
+                      recipe={r}
+                      onSaved={(saved) => {
+                        setRecipes((list) => list.map((x) => (x.id === saved.id ? saved : x)));
+                        setEditingId(null);
+                      }}
+                      onCancel={() => setEditingId(null)}
+                    />
+                  ) : (
+                    <div className="card flex items-center justify-between gap-3 px-4 py-3.5">
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-nootr-white">{r.name}</p>
+                        <p className="mt-0.5 truncate text-xs text-nootr-faint">
+                          {r.ingredients.map((i) => i.name).join(", ")}
+                        </p>
                       </div>
-                      <p className="truncate text-xs text-nootr-faint">
-                        {r.ingredients.map((i) => i.name).join(", ")}
-                      </p>
+                      <div className="flex shrink-0 items-center gap-3">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            setCreating(false);
+                            setEditingId(r.id);
+                          }}
+                          className="tap text-xs font-medium text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
+                        >
+                          Editar
+                        </button>
+                        <DeleteButton label={`Remover ${r.name}`} onClick={() => handleDelete(r.id)} />
+                      </div>
                     </div>
-                    <button
-                      type="button"
-                      onClick={() => handleDelete(r.id)}
-                      className="shrink-0 text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
-                    >
-                      remover
-                    </button>
-                  </div>
+                  )}
                 </li>
               ))}
             </ul>
@@ -176,7 +211,7 @@ function ReceitasContent({ token }: { token: string }) {
             <div className="border-t border-nootr-line pt-4">
               <p className="label-caps">Receitas da comunidade</p>
               <p className="mt-1 text-xs text-nootr-muted">
-                Pratos aprovados que outras pessoas já salvaram, veja os ingredientes antes de montar o seu.
+                Pratos que outras pessoas já salvaram, veja os ingredientes antes de montar o seu.
               </p>
               <ul className="mt-3 divide-y divide-nootr-line/40">
                 {globalRecipes.map((r) => (
@@ -197,5 +232,9 @@ function ReceitasContent({ token }: { token: string }) {
 }
 
 export default function ReceitasPage() {
-  return <RequireAuth>{(token) => <ReceitasContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NootrLoader message={LOADING.receitas} />}>
+      {(token) => <ReceitasContent token={token} />}
+    </RequireAuth>
+  );
 }

@@ -4,7 +4,7 @@ import { useState } from "react";
 import { AddedFoodList, FoodAdder, addedFoodToInput, type AddedFood } from "@/components/FoodAdder";
 import { mealFoodToAdded } from "@/components/DietBuilder";
 import type { DietImportMenu, Food, RecipeToSaveInput } from "@/lib/types";
-import { gramsSuffix } from "@/lib/units";
+import { formatQuantityWithGrams } from "@/lib/units";
 
 /**
  * Antes de gravar um import de dieta, cada prato composto que a IA decompôs
@@ -223,7 +223,7 @@ export function DishReviewModal({
               {dish.foods.map((f, i) => (
                 <li key={i} className="px-1 py-3">
                   <p className="text-sm text-nootr-white">{f.name}</p>
-                  <p className="text-xs text-nootr-faint">{f.quantity}{gramsSuffix(f.quantity, f.grams)} · {Math.round(f.calories)} kcal</p>
+                  <p className="text-xs text-nootr-faint">{formatQuantityWithGrams(f.quantity, f.grams)} · {Math.round(f.calories)} kcal</p>
                 </li>
               ))}
             </ul>

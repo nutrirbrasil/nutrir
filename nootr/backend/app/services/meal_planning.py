@@ -40,19 +40,54 @@ MEAL_TEMPLATES: dict[int, list[tuple[str, str]]] = {
 }
 _MAX_TEMPLATE_COUNT = max(MEAL_TEMPLATES)
 
+# Horário sugerido de cada refeição que a pessoa pode escolher (ver
+# custom_meal_template). Também é a lista de nomes aceitos em preferences.meal_names.
+DEFAULT_MEAL_TIMES: dict[str, str] = {
+    "Café da manhã": "07:00", "Lanche da manhã": "10:00", "Almoço": "12:30",
+    "Lanche da tarde": "16:00", "Jantar": "20:00", "Ceia": "22:00",
+}
+_TIME_RE = re.compile(r"^([01]\d|2[0-3]):[0-5]\d$")
 
-def meal_template(count: int) -> list[tuple[str, str]]:
-    """Nomes + horários padrão pra `count` refeições (mínimo 4, ver docstring
-    do módulo). Acima do maior template definido, repete "Lanche" extras."""
+
+def _valid_times(times, count: int) -> list[str] | None:
+    """Os horários escolhidos pela pessoa, só se vierem completos e no formato HH:MM."""
+    if isinstance(times, list) and len(times) == count and all(
+        isinstance(t, str) and _TIME_RE.match(t) for t in times
+    ):
+        return list(times)
+    return None
+
+
+def custom_meal_template(names, times=None) -> list[tuple[str, str]] | None:
+    """O dia que a pessoa montou (ex: 5 refeições com Ceia no lugar do Lanche da
+    manhã), ou None se os nomes não formarem um dia válido: nomes conhecidos, sem
+    repetir, ao menos 4, com almoço e jantar (é neles que a distribuição se apoia)."""
+    if not isinstance(names, list) or len(names) < 4 or len(set(names)) != len(names):
+        return None
+    if any(name not in DEFAULT_MEAL_TIMES for name in names) or "Almoço" not in names or "Jantar" not in names:
+        return None
+    chosen = _valid_times(times, len(names))
+    return [(name, chosen[i] if chosen else DEFAULT_MEAL_TIMES[name]) for i, name in enumerate(names)]
+
+
+def meal_template(count: int, names=None, times=None) -> list[tuple[str, str]]:
+    """Nomes + horários pra `count` refeições (mínimo 4, ver docstring do módulo).
+    Usa as refeições e horários que a pessoa escolheu quando formam um dia
+    válido; senão o padrão. Acima do maior template definido, repete "Lanche" extras."""
     count = max(count, 4)
+    custom = custom_meal_template(names, times)
+    if custom is not None and len(custom) == count:
+        return custom
     if count in MEAL_TEMPLATES:
-        return MEAL_TEMPLATES[count]
-    if count < _MAX_TEMPLATE_COUNT:
-        return MEAL_TEMPLATES[_MAX_TEMPLATE_COUNT][:count]
-    base = list(MEAL_TEMPLATES[_MAX_TEMPLATE_COUNT])
-    while len(base) < count:
-        base.append((f"Lanche extra {len(base) - _MAX_TEMPLATE_COUNT + 1}", ""))
-    return base
+        base = list(MEAL_TEMPLATES[count])
+    elif count < _MAX_TEMPLATE_COUNT:
+        base = list(MEAL_TEMPLATES[_MAX_TEMPLATE_COUNT][:count])
+    else:
+        base = list(MEAL_TEMPLATES[_MAX_TEMPLATE_COUNT])
+        while len(base) < count:
+            base.append((f"Lanche extra {len(base) - _MAX_TEMPLATE_COUNT + 1}", ""))
+    chosen = _valid_times(times, count)
+    return [(name, chosen[i]) for i, (name, _) in enumerate(base)] if chosen else base
 
 
 def meal_role(name: str) -> str:
@@ -115,6 +150,7 @@ _KCAL_PER_GRAM = 1.3
 def meal_plan_targets(
     meal_count: int, total_calories: float, total_protein_g: float,
     total_carbs_g: float = 0.0, total_fat_g: float = 0.0,
+    names=None, times=None,
 ) -> list[dict]:
     """
     A CONTA JÁ FEITA por refeição (nome, horário, calorias, proteína, carbo,
@@ -127,7 +163,7 @@ def meal_plan_targets(
     divididos por refeição, ela só precisa escolher alimentos que batam
     aqueles gramas, sem calcular nada.
     """
-    template = meal_template(meal_count)
+    template = meal_template(meal_count, names, times)
     names = [name for name, _ in template]
     weights = role_weights(names)
     return [

@@ -3,16 +3,18 @@
 /** Alergias, intolerâncias e dietas vegetarianas de uma lista pronta (em vez de
  * texto livre): a pessoa só marca as que tem. O valor guardado é o nome da opção ("Glúten", "Frutos do
  * mar"...), que o backend entende direto (food_matcher.matches_allergen). */
-export const ALLERGY_OPTIONS: { label: string; hint?: string }[] = [
-  { label: "Lactose" },
+// `shown` é o que aparece na tela; o valor guardado é sempre `label`, que o backend
+// reconhece (food_matcher._ALLERGEN_FOODS) e que já está nas contas existentes.
+export const ALLERGY_OPTIONS: { label: string; shown?: string; style?: boolean }[] = [
   { label: "Glúten" },
-  { label: "Laticínios", hint: "todos os derivados do leite" },
-  { label: "Amendoim" },
-  { label: "Frutos do mar", hint: "exceto peixes" },
+  { label: "Lactose" },
+  { label: "Laticínios" },
+  { label: "Frutos do mar" },
   { label: "Peixes" },
-  { label: "Oleaginosas", hint: "nozes, castanhas, amêndoas..." },
-  { label: "Vegetariano" },
-  { label: "Ovolactovegetariano", hint: "sem carnes" },
+  { label: "Amendoim" },
+  { label: "Oleaginosas" },
+  { label: "Vegetariano", shown: "Vegetariano/Vegano", style: true },
+  { label: "Ovolactovegetariano", style: true },
 ];
 
 function norm(s: string): string {
@@ -33,9 +35,12 @@ export function AllergyPicker({
   hint,
   value,
   onChange,
+  bare,
 }: {
   label: string;
-  hint: string;
+  hint?: string;
+  /** Sem título e explicação próprios, quando quem usa já mostra os dois. */
+  bare?: boolean;
   value: string[];
   onChange: (v: string[]) => void;
 }) {
@@ -51,26 +56,52 @@ export function AllergyPicker({
     onChange([...ALLERGY_OPTIONS.map((o) => o.label).filter((l) => next.has(l)), ...extras]);
   }
 
+  /** Cartões de marcar: as alergias num grupo, o estilo de alimentação noutro. */
+  function tiles(style: boolean) {
+    return ALLERGY_OPTIONS.filter((o) => !!o.style === style).map((o) => {
+      const on = selected.has(o.label);
+      return (
+        <button
+          key={o.label}
+          type="button"
+          aria-pressed={on}
+          onClick={() => toggle(o.label)}
+          className={`relative flex min-h-[3.25rem] flex-col justify-center rounded-xl border px-3 py-2.5 text-left transition-colors ${
+            on ? "border-nootr-orange bg-nootr-ember" : "border-nootr-line hover:border-nootr-orange/60"
+          }`}
+        >
+          <span className="block break-words pr-5 text-[13px] font-medium text-nootr-white">{o.shown ?? o.label}</span>
+          <span
+            aria-hidden
+            className={`absolute right-2.5 top-1/2 flex h-4 w-4 -translate-y-1/2 items-center justify-center rounded-full border ${
+              on ? "border-nootr-orange bg-nootr-orange text-nootr-white" : "border-nootr-line"
+            }`}
+          >
+            {on && (
+              <svg width="10" height="10" viewBox="0 0 12 12" fill="none">
+                <path d="M2.5 6.2l2.4 2.4 4.6-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+            )}
+          </span>
+        </button>
+      );
+    });
+  }
+
   return (
     <div>
-      <p className="label-caps">{label}</p>
-      <p className="mb-2.5 text-xs text-nootr-faint">{hint}</p>
-      <div className="flex flex-wrap gap-2" role="group" aria-label={label}>
-        {ALLERGY_OPTIONS.map((o) => {
-          const on = selected.has(o.label);
-          return (
-            <button
-              key={o.label}
-              type="button"
-              aria-pressed={on}
-              onClick={() => toggle(o.label)}
-              className={`chip ${on ? "chip-active" : ""}`}
-            >
-              {o.label}
-              {o.hint && <span className="ml-1.5 text-[10px] font-normal opacity-70">{o.hint}</span>}
-            </button>
-          );
-        })}
+      {!bare && (
+        <>
+          <p className={`label-caps ${hint ? "" : "mb-2.5"}`}>{label}</p>
+          {hint && <p className="mb-2.5 text-xs text-nootr-faint">{hint}</p>}
+        </>
+      )}
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4" role="group" aria-label={label}>
+        {tiles(false)}
+      </div>
+      <p className="label-caps mt-5">Estilo de alimentação</p>
+      <div className="grid gap-2 sm:grid-cols-2" role="group" aria-label="Estilo de alimentação">
+        {tiles(true)}
       </div>
       {extras.length > 0 && (
         <div className="mt-3">

@@ -109,7 +109,7 @@ const POINTS = [
     "Conversa real",
     "Não gostou do ajuste? Diga o que deseja mudar, e vocês lapidam juntos até ficar do seu jeito.",
   ],
-  ["Noo te escuta", "No plano Pro, envie um áudio, o Noo entende, transcreve e segue sua ordem."],
+  ["Noo te escuta", "Envie um áudio, o Noo entende, transcreve e segue sua ordem."],
 ];
 
 export function NooDemo() {

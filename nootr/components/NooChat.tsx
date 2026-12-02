@@ -1,40 +1,15 @@
 "use client";
 
 import { useEffect, useMemo, useRef, useState } from "react";
-import Link from "next/link";
 import Image from "next/image";
 import { nootrApi } from "@/lib/api";
 import { Icon } from "@/components/Icon";
-import type { Meal, NooDayView, NooMessage, NooReply, Plan } from "@/lib/types";
+import type { Meal, NooConversation, NooDayView, NooMessage, NooReply } from "@/lib/types";
 import { formatQuantityWithGrams } from "@/lib/units";
-
-/** Primeiro alimento de uma refeição cujo nome contém `nameIncludes` (ex:
- * "café", "almoço"), sem acento pra casar "Café da manhã"/"café da tarde"
- * do mesmo jeito. `null` quando a pessoa não tem essa refeição ou ela está
- * vazia, aí quem chama cai no exemplo genérico. */
-function firstFoodOf(meals: Meal[], nameIncludes: string): string | null {
-  const meal = meals.find((m) => m.name.toLowerCase().includes(nameIncludes));
-  return meal?.foods[0]?.name ?? null;
-}
-
-/** Exemplos da tela vazia do Noo: sempre que der, usa um alimento de verdade
- * da própria dieta (café da manhã e almoço) em vez de "pão"/"frango" fixos,
- * que não fazem sentido pra quem não tem esses alimentos no plano. A pizza
- * continua fixa, é só um exemplo de imprevisto, não precisa vir da dieta.
- *
- * `meals` tem que ser o TEMPLATE original (sem os ajustes de hoje, ver
- * `original_diet` em `GET /nootr/diets/today`), não o dia já materializado:
- * sugerir "não comi X" pra um alimento que uma troca de hoje já tirou da
- * dieta não faz sentido nenhum. */
-function buildSuggestions(meals: Meal[]): string[] {
-  const cafeFood = firstFoodOf(meals, "café");
-  const almocoFood = firstFoodOf(meals, "almoço");
-  return [
-    cafeFood ? `Não comi ${cafeFood} no café` : "Não comi o pão do café",
-    "Vou comer pizza no jantar",
-    almocoFood ? `Estou sem ${almocoFood} pro almoço` : "Estou sem frango pro almoço",
-  ];
-}
+import { buildSuggestions } from "@/lib/nooSuggestions";
+import { takeNooDraft, type NooDraft } from "@/lib/nooDraft";
+import { useVoiceRecorder } from "@/components/useVoiceRecorder";
+import { RecordingBar } from "@/components/RecordingBar";
 
 // Dourado = ganhou (mais quantidade ou alimento novo), mesmo tom de
 // confirmação usado no resto do app (ver .num/nootr-gold). Removido/diminuído
@@ -157,7 +132,7 @@ function DayView({ day }: { day: NooDayView }) {
  * As três funções manuais continuam sendo o caminho de precisão; aqui a
  * pessoa conta em uma frase o que mudou (em quantas refeições quiser) e o Noo
  * aplica tudo junto, explicando o que fez. Cada mensagem é uma chamada de IA,
- * por isso o limite diário por plano (ver plan_limits.NOO_DAILY_MESSAGES).
+ * por isso o limite diário (ver backend/app/services/limits.py).
  */
 
 /** "Noo está digitando…", os mesmos 3 pontinhos pulsantes usados enquanto uma
@@ -181,9 +156,11 @@ function TypingDots() {
 }
 
 export function NooChat({
-  token, onApplied, meals = [], currentMeals = [],
+  token, preloaded, onApplied, meals = [], currentMeals = [], usageVersion = 0,
 }: {
   token: string;
+  // Conversa que a página já buscou. Só vale pro token com que foi buscada.
+  preloaded?: { token: string; conversation: NooConversation };
   onApplied?: () => void;
   // Dieta ORIGINAL (template, sem ajustes de hoje), só usada pros exemplos
   // da tela vazia, ver buildSuggestions.
@@ -192,6 +169,8 @@ export function NooChat({
   // inicial ("quais refeições você já fez hoje"): precisa dos IDs reais do
   // day_plan pra poder travar a refeição certa (ver nootrApi.noo.setAlreadyEaten).
   currentMeals?: Meal[];
+  // Muda quando o ajuste manual gasta um uso de IA, o limite é o mesmo.
+  usageVersion?: number;
 }) {
   const SUGGESTIONS = useMemo(() => buildSuggestions(meals), [meals]);
   const [messages, setMessages] = useState<NooMessage[]>([]);
@@ -200,7 +179,6 @@ export function NooChat({
   const [loading, setLoading] = useState(true);
   const [remaining, setRemaining] = useState(0);
   const [limit, setLimit] = useState(0);
-  const [plan, setPlan] = useState<Plan>("basic");
   const [error, setError] = useState("");
   const [resetting, setResetting] = useState(false);
   // Checklist inicial: null = ainda não perguntamos (mostra o checklist),
@@ -218,41 +196,29 @@ export function NooChat({
   // Ação destrutiva (desfaz o dia inteiro), então pede confirmação inline
   // antes de executar, em vez de agir no primeiro clique.
   const [confirmingReset, setConfirmingReset] = useState(false);
-  // Áudio (Pro): grava pelo MediaRecorder e manda pro backend transcrever.
-  const [recording, setRecording] = useState(false);
-  // Segundos gravados, só pra mostrar o cronômetro na barra de gravação.
-  const [recordingSeconds, setRecordingSeconds] = useState(0);
-  // Detectado só depois de montar: no SSR não existe navigator, e navegador
-  // sem MediaRecorder (ou página sem HTTPS) não deve mostrar o botão.
-  const [canRecord, setCanRecord] = useState(false);
-  const recorderRef = useRef<MediaRecorder | null>(null);
-  const chunksRef = useRef<Blob[]>([]);
-  // true entre clicar em "cancelar" e o MediaRecorder de fato parar: o
-  // onstop precisa saber que é pra descartar o áudio em vez de mandar.
-  const cancelledRef = useRef(false);
   // true depois que já decidiu (uma vez) se anima ou não a chegada dos 2
   // primeiros balões, ver o useEffect de introStep. "Reiniciar Noo" zera de
   // novo, pra animar mais uma vez numa conversa genuinamente nova.
   const introDecidedRef = useRef(false);
-  const endRef = useRef<HTMLDivElement>(null);
-
-  useEffect(() => {
-    if (!recording) return;
-    setRecordingSeconds(0);
-    const interval = setInterval(() => setRecordingSeconds((s) => s + 1), 1000);
-    return () => clearInterval(interval);
-  }, [recording]);
+  const listRef = useRef<HTMLDivElement>(null);
+  // Áudio: grava no navegador e manda pro backend transcrever.
+  const recorder = useVoiceRecorder({ onAudio: sendAudio, onError: setError });
+  // Mensagem escrita ou falada na Homepage, esperando pra ser enviada aqui
+  // (só sai depois do checklist inicial, ver o useEffect abaixo).
+  const [queued, setQueued] = useState<NooDraft | null>(null);
 
   useEffect(() => {
     let active = true;
-    nootrApi.noo
-      .getConversation(token)
+    const request =
+      preloaded?.token === token
+        ? Promise.resolve(preloaded.conversation)
+        : nootrApi.noo.getConversation(token);
+    request
       .then((c) => {
         if (!active) return;
         setMessages(c.messages);
         setRemaining(c.remaining);
         setLimit(c.limit);
-        setPlan(c.plan);
         setAlreadyEatenIds(c.already_eaten_ids);
       })
       .catch(() => active && setError("Não consegui abrir a conversa com o Noo."))
@@ -260,7 +226,26 @@ export function NooChat({
     return () => {
       active = false;
     };
+    // `preloaded` é só o ponto de partida, não deve recarregar a conversa.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [token]);
+
+  // Só o contador: a conversa na tela fica como está.
+  useEffect(() => {
+    if (usageVersion === 0) return;
+    let active = true;
+    nootrApi.noo
+      .getConversation(token)
+      .then((c) => {
+        if (!active) return;
+        setRemaining(c.remaining);
+        setLimit(c.limit);
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [usageVersion, token]);
 
   useEffect(() => {
     if (loading || introDecidedRef.current) return;
@@ -283,7 +268,10 @@ export function NooChat({
   }, [loading, alreadyEatenIds, messages.length]);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: "smooth", block: "end" });
+    // Rola só a conversa. scrollIntoView arrastava a página inteira junto e
+    // escondia o campo de texto atrás da barra de baixo no celular.
+    const list = listRef.current;
+    list?.scrollTo({ top: list.scrollHeight, behavior: "smooth" });
   }, [messages, sending, alreadyEatenIds, introStep]);
 
   function toggleChecklistMeal(id: string) {
@@ -361,105 +349,6 @@ export function NooChat({
     }
   }
 
-  /**
-   * Decodifica o áudio gravado e mede o pico de amplitude, pra pegar dois
-   * jeitos de gravação ruim ANTES de mandar pro Gemini: (1) corrompida (o
-   * decode falha) e (2) sem som de verdade (pico bem abaixo de qualquer fala
-   * audível, mesmo baixinho). -50dB de pico é a régua: fala captada de
-   * qualquer jeito minimamente razoável passa disso, silêncio/ruído de fundo
-   * puro não passa.
-   */
-  async function analyzeRecording(blob: Blob): Promise<{ ok: true } | { ok: false; reason: "corrupted" | "silent" }> {
-    try {
-      const AudioCtx = window.AudioContext || (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
-      const ctx = new AudioCtx();
-      const buffer = await ctx.decodeAudioData(await blob.arrayBuffer());
-      ctx.close();
-      let peak = 0;
-      for (let ch = 0; ch < buffer.numberOfChannels; ch++) {
-        const data = buffer.getChannelData(ch);
-        for (let i = 0; i < data.length; i++) {
-          const abs = Math.abs(data[i]);
-          if (abs > peak) peak = abs;
-        }
-      }
-      return peak > 0.003 ? { ok: true } : { ok: false, reason: "silent" };
-    } catch {
-      return { ok: false, reason: "corrupted" };
-    }
-  }
-
-  async function startRecording() {
-    if (sending || recording || remaining <= 0) return;
-    setError("");
-    try {
-      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      // Bitrate reduzido de propósito: é voz falada, não música, e o áudio
-      // fica guardado junto da mensagem pra reouvir (ver noo_messages.audio).
-      // 32kbps é o mínimo recomendado pro Opus manter voz clara (abaixo
-      // disso arrisca prejudicar a própria transcrição), um recado de 1
-      // minuto ainda fica em ~240KB, bem abaixo do ~1MB do padrão do Chrome.
-      const recorder = new MediaRecorder(stream, { audioBitsPerSecond: 32000 });
-      chunksRef.current = [];
-      recorder.ondataavailable = (e) => e.data.size > 0 && chunksRef.current.push(e.data);
-      recorder.onstop = async () => {
-        // Solta o microfone assim que para, senão o indicador de gravação do
-        // navegador fica aceso mesmo com o chat já parado.
-        stream.getTracks().forEach((t) => t.stop());
-        if (cancelledRef.current) {
-          cancelledRef.current = false;
-          chunksRef.current = [];
-          return;
-        }
-        const blob = new Blob(chunksRef.current, { type: recorder.mimeType });
-        chunksRef.current = [];
-        if (blob.size === 0) return;
-        // Confere se deu pra gravar som de verdade ANTES de gastar uma
-        // mensagem: às vezes a captura do microfone sai corrompida ou
-        // silenciosa (falha de hardware/driver, não é bug do app), e nesses
-        // casos o Gemini pode "alucinar" uma frase que ninguém falou em vez
-        // de admitir que não ouviu nada. Barra isso aqui, com uma mensagem
-        // que a pessoa consegue agir (ela sabe se o mic dela está ok).
-        const check = await analyzeRecording(blob);
-        if (!check.ok) {
-          setError(
-            check.reason === "corrupted"
-              ? "Não consegui processar esse áudio, tenta gravar de novo."
-              : "Não captei nenhum som nesse áudio. Verifique se o microfone está funcionando e tente de novo, falando mais perto dele."
-          );
-          return;
-        }
-        sendAudio(blob);
-      };
-      recorderRef.current = recorder;
-      recorder.start();
-      setRecording(true);
-    } catch {
-      setError("Não consegui acessar o microfone. Confira a permissão do navegador.");
-    }
-  }
-
-  function stopRecording() {
-    recorderRef.current?.stop();
-    recorderRef.current = null;
-    setRecording(false);
-  }
-
-  // Descarta a gravação em andamento, sem transcrever nem gastar mensagem
-  // do limite diário, pro caso da pessoa mudar de ideia no meio da fala.
-  function cancelRecording() {
-    cancelledRef.current = true;
-    recorderRef.current?.stop();
-    recorderRef.current = null;
-    setRecording(false);
-  }
-
-  function formatRecordingTime(totalSeconds: number): string {
-    const m = Math.floor(totalSeconds / 60);
-    const s = totalSeconds % 60;
-    return `${m}:${String(s).padStart(2, "0")}`;
-  }
-
   async function sendAudio(blob: Blob) {
     const optimisticId = `local-${Date.now()}`;
     setMessages((prev) => [...prev, {
@@ -469,28 +358,29 @@ export function NooChat({
     await runTurn(() => nootrApi.noo.sendAudio(token, blob), optimisticId, () => {});
   }
 
+  function startRecording() {
+    if (sending || recorder.recording || remaining <= 0) return;
+    setError("");
+    void recorder.start();
+  }
+
   useEffect(() => {
-    setCanRecord(
-      typeof window !== "undefined" &&
-        typeof window.MediaRecorder !== "undefined" &&
-        !!navigator.mediaDevices?.getUserMedia
-    );
+    const draft = takeNooDraft();
+    if (draft) setQueued(draft);
   }, []);
 
-  // Se o componente sair da tela no meio de uma gravação, o microfone
-  // continuaria aberto: solta as tracks e para o recorder. O `onstop` é
-  // desligado antes pra um chat desmontado não disparar um envio (e o gasto
-  // de uma mensagem) por um áudio que ninguém vai ver.
   useEffect(() => {
-    return () => {
-      const recorder = recorderRef.current;
-      if (!recorder) return;
-      recorder.onstop = null;
-      if (recorder.state !== "inactive") recorder.stop();
-      recorder.stream.getTracks().forEach((t) => t.stop());
-      recorderRef.current = null;
-    };
-  }, []);
+    if (!queued || loading || alreadyEatenIds === null) return;
+    setQueued(null);
+    if (remaining <= 0) {
+      if (queued.kind === "text") setText(queued.text);
+      return;
+    }
+    if (queued.kind === "text") void send(queued.text);
+    else void sendAudio(queued.blob);
+    // send/sendAudio mudam a cada render, o gatilho é só a fila liberar.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queued, loading, alreadyEatenIds]);
 
   async function handleReset() {
     if (resetting) return;
@@ -526,34 +416,33 @@ export function NooChat({
   const needsChecklist = !loading && alreadyEatenIds === null;
 
   return (
-    <div className="card flex h-[min(70vh,640px)] flex-col p-0">
+    <div className="card flex h-[calc(100dvh-17rem)] min-h-[360px] flex-col p-0 sm:h-[min(640px,calc(100dvh-23rem))]">
       <header className="flex items-center gap-3 border-b border-nootr-line px-5 py-3.5">
         <Image src="/noo-icon.png" alt="Noo" width={36} height={36} className="shrink-0" />
         <div className="min-w-0 flex-1">
           <p className="text-sm font-semibold text-nootr-white">
             Noo
-            {plan === "pro" && (
-              <span className="ml-2 rounded-full bg-nootr-ember/40 px-1.5 py-px text-[9px] font-bold uppercase tracking-caps text-nootr-orangeSoft">
-                Pro
-              </span>
-            )}
           </p>
-          <p className="text-xs text-nootr-faint">Seu companheiro de dieta</p>
+          <p className="truncate text-xs text-nootr-faint">Seu companheiro de dieta</p>
         </div>
-        <span className="shrink-0 text-xs tabular-nums text-nootr-faint" title="Mensagens restantes hoje">
-          {loading ? "…" : `${remaining}/${limit} mensagens restantes`}
-        </span>
-        {!isEmpty && (
-          <button
-            type="button"
-            onClick={() => setConfirmingReset(true)}
-            disabled={resetting}
-            title="Reiniciar Noo"
-            className="shrink-0 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft disabled:opacity-50"
-          >
-            {resetting ? "…" : "Reiniciar Noo"}
-          </button>
-        )}
+        {/* No celular o contador e o botão ficam empilhados, senão passam por cima do título. */}
+        <div className="flex shrink-0 flex-col items-end gap-1 sm:flex-row sm:items-center sm:gap-3">
+          <span className="text-xs tabular-nums text-nootr-faint" title="Usos de IA restantes hoje (Noo e ajustes manuais)">
+            {loading ? "…" : `${remaining}/${limit} usos`}
+            {!loading && <span className="hidden sm:inline"> restantes</span>}
+          </span>
+          {!isEmpty && (
+            <button
+              type="button"
+              onClick={() => setConfirmingReset(true)}
+              disabled={resetting}
+              title="Reiniciar Noo"
+              className="tap text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft disabled:opacity-50"
+            >
+              {resetting ? "…" : "Reiniciar Noo"}
+            </button>
+          )}
+        </div>
       </header>
 
       {confirmingReset && (
@@ -578,7 +467,7 @@ export function NooChat({
         </div>
       )}
 
-      <div className="flex-1 space-y-3 overflow-y-auto px-5 py-4">
+      <div ref={listRef} className="flex-1 space-y-3 overflow-y-auto overscroll-contain px-4 py-4 sm:px-5">
         {loading && <div className="h-16 animate-pulse rounded-lg bg-nootr-line/40" />}
 
         {/* As duas primeiras mensagens do Noo (saudação + checklist inicial)
@@ -702,8 +591,8 @@ export function NooChat({
                 )}
                 <p className="text-sm text-nootr-white">{m.text}</p>
               </div>
-              <span className="mb-1 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-nootr-ember/40 text-nootr-orangeSoft">
-                <Icon name="user" size={14} />
+              <span className="icon-plain mb-1">
+                <Icon name="user" size={24} />
               </span>
             </div>
           ) : (
@@ -731,58 +620,27 @@ export function NooChat({
             </div>
           </div>
         )}
-        <div ref={endRef} />
       </div>
 
-      <footer className="border-t border-nootr-line px-5 py-3.5">
+      <footer className="border-t border-nootr-line px-3 py-3 sm:px-5 sm:py-3.5">
         {error && <p className="mb-2 text-xs text-nootr-orangeSoft">{error}</p>}
 
         {needsChecklist ? (
           <p className="py-1 text-center text-xs text-nootr-faint">
-            Responda o checklist acima pra começar a conversa.
+            {queued
+              ? "Responda o checklist acima e sua mensagem vai em seguida."
+              : "Responda o checklist acima pra começar a conversa."}
           </p>
         ) : outOfMessages ? (
           <div className="rounded-lg bg-nootr-ember/25 px-3.5 py-3 text-center">
-            <p className="text-sm text-nootr-white">Você usou suas mensagens de hoje.</p>
+            <p className="text-sm text-nootr-white">Você usou todos os seus usos de IA de hoje.</p>
             <p className="mt-1 text-xs text-nootr-muted">
               O limite renova amanhã, ou reinicie o Noo pra ganhar mais uma (só rende bônus algumas
               vezes por dia).
             </p>
-            {plan !== "pro" && (
-              <p className="mt-1 text-xs text-nootr-muted">
-                No Pro são 20 por dia (+5 reiniciando), com um modelo de IA mais avançado.{" "}
-                <Link href="/plano" className="text-nootr-orangeSoft underline-offset-4 hover:underline">
-                  Conhecer o Pro
-                </Link>
-              </p>
-            )}
           </div>
-        ) : recording ? (
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={cancelRecording}
-              aria-label="Cancelar gravação"
-              title="Cancelar gravação"
-              className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-orange/50 hover:text-nootr-orangeSoft"
-            >
-              <Icon name="trash" size={18} />
-            </button>
-            <div className="input-field flex flex-1 items-center gap-2.5">
-              <span className="h-2.5 w-2.5 shrink-0 animate-pulse rounded-full bg-nootr-orange" />
-              <span className="text-sm text-nootr-white">Gravando áudio…</span>
-              <span className="num ml-auto text-sm text-nootr-faint">{formatRecordingTime(recordingSeconds)}</span>
-            </div>
-            <button
-              type="button"
-              onClick={stopRecording}
-              aria-label="Parar gravação e enviar"
-              title="Parar e enviar"
-              className="shrink-0 rounded-lg bg-nootr-orange px-3 py-2.5 text-nootr-white transition-colors hover:bg-nootr-orangeDeep"
-            >
-              <Icon name="mic" size={18} />
-            </button>
-          </div>
+        ) : recorder.recording ? (
+          <RecordingBar seconds={recorder.seconds} onCancel={recorder.cancel} onSend={recorder.stop} />
         ) : (
           <form
             onSubmit={(e) => {
@@ -797,7 +655,7 @@ export function NooChat({
               value={text}
               disabled={sending}
               aria-label="Mensagem para o Noo"
-              placeholder="Ex: não comi o pão e vou comer pizza no jantar"
+              placeholder="Escreva aqui"
               onChange={(e) => setText(e.target.value)}
               onKeyDown={(e) => {
                 // Enter envia, Shift+Enter quebra linha (padrão de chat).
@@ -807,7 +665,7 @@ export function NooChat({
                 }
               }}
             />
-            {plan === "pro" && canRecord && (
+            {recorder.canRecord && (
               <button
                 type="button"
                 onClick={startRecording}
@@ -823,16 +681,6 @@ export function NooChat({
               {sending ? "…" : "Enviar"}
             </button>
           </form>
-        )}
-
-        {plan !== "pro" && !outOfMessages && (
-          <p className="mt-2 text-center text-[11px] text-nootr-faint">
-            O Noo do Pro tem 20 mensagens por dia (+5 reiniciando), aceita áudio e usa um modelo de IA
-            mais avançado.{" "}
-            <Link href="/plano" className="underline-offset-4 hover:text-nootr-orangeSoft hover:underline">
-              Saiba mais
-            </Link>
-          </p>
         )}
       </footer>
     </div>

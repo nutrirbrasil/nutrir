@@ -382,7 +382,7 @@ export function MockFollow({ play }: { play: boolean }) {
         {meals.map(([m, s], i) => (
           <div key={m} className={`flex items-center justify-between py-3 ${appear(stage >= 2 + i)}`}>
             <span className="flex items-center gap-3 text-sm">
-              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-nootr-ember text-[11px] text-nootr-orangeSoft">
+              <span className="flex h-5 w-5 items-center justify-center rounded-full bg-nootr-orange text-[11px] text-nootr-white">
                 ✓
               </span>
               {m}

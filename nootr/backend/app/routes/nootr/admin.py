@@ -8,6 +8,8 @@ aprovados aqui. Acesso restrito por email fixo (CurrentUser já carrega
 garante o isolamento cross-user no banco; esta checagem no backend só evita
 expor a UI/rota pra quem não é admin (ver services/repository.py, seção admin).
 """
+from uuid import UUID
+
 from fastapi import APIRouter, Depends, HTTPException
 from pydantic import BaseModel, Field
 
@@ -33,6 +35,17 @@ def _with_emails(admin: CurrentUser, rows: list[dict]) -> list[dict]:
     de aprovação em vez do user_id cru."""
     emails = repository.admin_emails_for(admin, [r["user_id"] for r in rows])
     return [{**r, "user_email": emails.get(r["user_id"])} for r in rows]
+
+
+@router.get("/feedback")
+def list_feedback(admin: CurrentUser = AdminUserDep):
+    return {"results": _with_emails(admin, repository.admin_list_feedback(admin))}
+
+
+@router.delete("/feedback/{feedback_id}")
+def delete_feedback(feedback_id: UUID, admin: CurrentUser = AdminUserDep):
+    repository.admin_delete_feedback(admin, str(feedback_id))
+    return {"ok": True}
 
 
 @router.get("/recipes/pending")

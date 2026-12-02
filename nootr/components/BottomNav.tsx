@@ -5,13 +5,14 @@ import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { Icon } from "@/components/Icon";
+import { DietIcon } from "@/components/DietIcon";
 
 /** Telas do app em que a barra não aparece (ainda não há "dentro do app"). */
-const HIDDEN_ON = ["/login", "/onboarding"];
+const HIDDEN_ON = ["/login", "/onboarding", "/redefinir-senha"];
 
 const ITEMS = [
   { href: "/", label: "Homepage", active: (p: string) => p === "/" || p === "/inicio", icon: "home" as const },
-  { href: "/dieta", label: "Dieta", active: (p: string) => p.startsWith("/dieta"), icon: "chef" as const },
+  { href: "/dieta", label: "Dieta", active: (p: string) => p.startsWith("/dieta"), icon: "diet" as const },
   { href: "/substituir", label: "Noo", active: (p: string) => p.startsWith("/substituir"), icon: null },
 ];
 
@@ -39,15 +40,23 @@ export function BottomNav() {
                   on ? "bg-nootr-orange text-nootr-white" : "text-nootr-muted hover:text-nootr-white"
                 }`}
               >
-                {item.icon ? (
-                  <Icon name={item.icon} size={22} />
+                {item.icon === "diet" ? (
+                  <DietIcon size={26} className={on ? "" : "opacity-80"} />
+                ) : item.icon ? (
+                  <span
+                    className={`flex h-[26px] w-[26px] items-center justify-center rounded-md bg-nootr-orange text-nootr-white ${
+                      on ? "" : "opacity-80"
+                    }`}
+                  >
+                    <Icon name={item.icon} size={22} strokeWidth={1.8} />
+                  </span>
                 ) : (
                   <Image
                     src="/noo-icon.png"
                     alt=""
-                    width={22}
-                    height={22}
-                    className={`h-[22px] w-[22px] ${on ? "" : "opacity-80"}`}
+                    width={26}
+                    height={26}
+                    className={`h-[26px] w-[26px] ${on ? "" : "opacity-80"}`}
                   />
                 )}
                 {item.label}

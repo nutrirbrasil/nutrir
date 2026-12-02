@@ -44,7 +44,7 @@ export function StreakCard({ token }: { token: string }) {
           </p>
           <p className="mt-1.5 text-xs text-nootr-faint">
             {current === 0
-              ? "Abra sua dieta hoje pra começar."
+              ? "Volte amanhã pra continuar a sequência."
               : isRecord
               ? "Seu melhor momento até agora."
               : `Seu recorde é de ${longest} dias.`}

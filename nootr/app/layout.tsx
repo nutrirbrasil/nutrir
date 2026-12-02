@@ -1,4 +1,4 @@
-import type { Metadata } from "next";
+import type { Metadata, Viewport } from "next";
 import Image from "next/image";
 import Link from "next/link";
 import { headers } from "next/headers";
@@ -7,7 +7,9 @@ import "./globals.css";
 import { Navbar } from "@/components/Navbar";
 import { BottomNav } from "@/components/BottomNav";
 import { AuthProvider } from "@/components/AuthProvider";
-import { isAppHost } from "@/lib/site";
+import { Analytics, CookiePreferencesButton } from "@/components/Analytics";
+import { SITE_URL, isAppHost } from "@/lib/site";
+import { HOME_TITLE, PAGES, SITE_NAME } from "@/lib/seo";
 
 const sans = Hanken_Grotesk({
   subsets: ["latin"],
@@ -33,11 +35,25 @@ const mono = IBM_Plex_Mono({
   display: "swap",
 });
 
-export const metadata: Metadata = {
-  title: "Nootr | Ajuste sua dieta aos imprevistos com IA",
-  description:
-    "Saiu do plano? Conte o que comeu e o Nootr recalcula o resto do dia, com calorias e macros no alvo, a partir de tabelas oficiais de composição de alimentos.",
-};
+export function generateMetadata(): Metadata {
+  const metadata: Metadata = {
+    metadataBase: new URL(SITE_URL),
+    applicationName: SITE_NAME,
+    // Cada página define o próprio título e descrição (ver lib/seo.ts).
+    title: { default: HOME_TITLE, template: `%s | ${SITE_NAME}` },
+    description: PAGES["/"].description,
+  };
+  // Só o app pode ser instalado na tela inicial, o site de vendas não.
+  if (!isAppHost(headers().get("host") ?? "")) return metadata;
+  return {
+    ...metadata,
+    manifest: "/manifest.webmanifest",
+    appleWebApp: { capable: true, title: "Nootr", statusBarStyle: "black" },
+  };
+}
+
+// Barra do navegador do celular na mesma cor do app.
+export const viewport: Viewport = { themeColor: "#000000" };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {
   const variant = isAppHost(headers().get("host") ?? "") ? "app" : "site";
@@ -46,7 +62,11 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
       <body className={`font-sans ${variant === "app" ? "pb-24" : ""}`}>
         <AuthProvider>
           <Navbar variant={variant} />
-          <main className="mx-auto min-h-[calc(100vh-9rem)] max-w-5xl px-5 py-10">
+          <main
+            className={`mx-auto min-h-[calc(100vh-9rem)] max-w-5xl px-5 ${
+              variant === "app" ? "py-6 sm:py-10" : "py-10"
+            }`}
+          >
             {children}
           </main>
           <footer className="border-t border-nootr-line bg-nootr-coal">
@@ -57,18 +77,23 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                   Nootr<span className="not-italic text-nootr-orange">.</span>
                 </span>
               </p>
-              <nav className="flex items-center gap-6">
-                <Link href="/termos" className="transition-colors hover:text-nootr-white">
+              <nav aria-label="Rodapé" className="flex flex-wrap items-center justify-center gap-x-6 gap-y-3">
+                <Link href="/termos" className="tap transition-colors hover:text-nootr-white">
                   Termos de uso
                 </Link>
-                <Link href="/privacidade" className="transition-colors hover:text-nootr-white">
+                <Link href="/privacidade" className="tap transition-colors hover:text-nootr-white">
                   Política de privacidade
                 </Link>
+                <Link href="/suporte" className="tap transition-colors hover:text-nootr-white">
+                  Fale com a gente
+                </Link>
+                <CookiePreferencesButton />
               </nav>
               <p>© {new Date().getFullYear()} Nootr. Todos os direitos reservados.</p>
             </div>
           </footer>
           {variant === "app" && <BottomNav />}
+          <Analytics aboveNav={variant === "app"} />
         </AuthProvider>
       </body>
     </html>

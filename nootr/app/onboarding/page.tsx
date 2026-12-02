@@ -3,31 +3,30 @@
 import { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { RequireAuth } from "@/components/RequireAuth";
-import { PlanCard } from "@/components/PlanCard";
+import { PricingCard } from "@/components/PricingCard";
 import { AllergyPicker } from "@/components/AllergyPicker";
 import { TacoTagListInput } from "@/components/TacoTagListInput";
+import { PantryChecklist } from "@/components/PantryChecklist";
+import { Icon } from "@/components/Icon";
 import {
-  CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorPayload, type CalorieCalculatorState,
+  CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorFilled, calorieCalculatorPayload,
+  calorieCalculatorProblems, type CalorieCalculatorState,
 } from "@/components/CalorieCalculator";
 import { nootrApi } from "@/lib/api";
 import { CountryOptions } from "@/components/CountryOptions";
-import {
-  PRO_SOON, BASIC_FEATURES, PRO_FEATURES, PRO_BONUS, PRO_ANNUAL_BILLING_NOTE, formatPlanPrice,
-  type BillingCycle,
-} from "@/lib/plan";
-import type { Plan } from "@/lib/types";
+import type { BillingCycle } from "@/lib/plan";
+import type { BillingStatus } from "@/lib/types";
+import { clearCheckoutReturn, goToCheckout, loadBilling, readCheckoutReturn } from "@/lib/billing";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 
-type Step = "country" | "plan" | "allergies" | "medical" | "preferences" | "calories" | "meals";
+// A ordem daqui é a contagem que a pessoa vê ("Passo 1 de 6").
+const STEPS = ["country", "plan", "allergies", "preferences", "calories", "meals"] as const;
+type Step = (typeof STEPS)[number];
 
 // Espelha backend/app/services/meal_planning.MEAL_TEMPLATES (mantido em
 // sincronia à mão), só pra sugerir nome/horário padrão de cada refeição
 // aqui, quem decide de fato o template na geração é o backend.
 const MEAL_NAME_TEMPLATES: Record<number, { name: string; time: string }[]> = {
-  3: [
-    { name: "Café da manhã", time: "07:00" },
-    { name: "Almoço", time: "12:00" },
-    { name: "Jantar", time: "20:00" },
-  ],
   4: [
     { name: "Café da manhã", time: "07:00" },
     { name: "Almoço", time: "12:00" },
@@ -51,34 +50,69 @@ const MEAL_NAME_TEMPLATES: Record<number, { name: string; time: string }[]> = {
   ],
 };
 
+// Com 5 refeições a pessoa escolhe entre "Lanche da manhã" e "Ceia" (o ícone de
+// trocar na linha dela). Com a Ceia, ela vem depois do jantar.
+const MORNING_SNACK = "Lanche da manhã";
+const SUPPER = "Ceia";
+
+function mealList(count: number, supper: boolean) {
+  const base = MEAL_NAME_TEMPLATES[count];
+  if (count !== 5 || !supper) return base;
+  return [...base.filter((m) => m.name !== MORNING_SNACK), { name: SUPPER, time: "22:00" }];
+}
+
+// O que foi preenchido antes de ir ao Stripe, para voltar do pagamento sem
+// digitar de novo. Fica só nesta aba.
+const STASH_KEY = "nootr_onboarding";
+
+type Stash = { fullName: string; country: string; cycle: BillingCycle };
+
+function readStash(): Stash | null {
+  try {
+    return JSON.parse(sessionStorage.getItem(STASH_KEY) ?? "null");
+  } catch {
+    return null;
+  }
+}
+
+function writeStash(stash: Stash | null) {
+  try {
+    if (stash) sessionStorage.setItem(STASH_KEY, JSON.stringify(stash));
+    else sessionStorage.removeItem(STASH_KEY);
+  } catch {
+    // Sem armazenamento: a pessoa só preenche o nome de novo.
+  }
+}
+
 /**
- * Conta nova (sem has_profile ainda, ver GET /nootr/profile): país, plano,
- * alergias, condições médicas, gosto/despensa e meta calórica antes de
- * entrar no app, ver redirecionamento em app/dieta/page.tsx. Alergias vão
- * pra preferences.allergies (checagem determinística em
- * food_matcher.matches_allergen, nunca só a IA), condições médicas viram
- * texto em preferences.notes e gosto/despensa em preferences.likes/pantry,
- * tudo contexto pra IA em todas as sugestões automáticas (coringa, ajuste de
- * fim de dia, alternativas, geração de dieta). A etapa de calorias deixa o
- * perfil pronto pra já poder gerar uma dieta pronta (Pro) assim que entra no
- * app, sem precisar passar por Perfil antes. Escolher um plano aqui só grava
- * profile.plan, sem cobrança nenhuma por enquanto, é só um clique.
+ * Conta nova (sem has_profile ainda, ver GET /nootr/profile): país, assinatura,
+ * alergias, gosto/despensa e meta calórica antes de entrar no app, ver
+ * redirecionamento em app/dieta/page.tsx. Alergias vão pra
+ * preferences.allergies (checagem determinística em
+ * food_matcher.matches_allergen, nunca só a IA) e gosto/despensa em
+ * preferences.likes/pantry, tudo contexto pra IA em todas as sugestões
+ * automáticas (coringa, ajuste de fim de dia, alternativas, geração de dieta).
+ * Observações livres (inclusive condições médicas) ficam só no Perfil. A etapa de
+ * calorias deixa o
+ * perfil pronto pra já poder gerar uma dieta pronta assim que entra no app, sem
+ * precisar passar por Perfil antes. Com o pagamento ligado, o passo 2 leva ao
+ * Stripe e só segue com a assinatura ativa; desligado, escolher mensal ou anual
+ * só grava profile.billing_cycle.
  */
 function OnboardingContent({ token }: { token: string }) {
   const router = useRouter();
   const [step, setStep] = useState<Step>("country");
   const [fullName, setFullName] = useState("");
   const [country, setCountry] = useState("BR");
-  const [plan, setPlan] = useState<Plan>("basic");
-  // Ciclo do Pro (Basic não tem opção anual, ver lib/plan.ts PLAN_PRICES),
-  // pré-selecionado no anual pra destacar a economia por padrão.
-  const [proCycle, setProCycle] = useState<BillingCycle>("anual");
+  // Pré-selecionado no anual pra destacar a economia por padrão.
+  const [cycle, setCycle] = useState<BillingCycle>("anual");
   const [allergies, setAllergies] = useState<string[]>([]);
-  const [medicalConditions, setMedicalConditions] = useState("");
   const [likesPantry, setLikesPantry] = useState<string[]>([]);
+  const [pantryComplete, setPantryComplete] = useState(false);
   const [calState, setCalState] = useState<CalorieCalculatorState>(CALORIE_CALCULATOR_DEFAULT);
   const [mealCount, setMealCount] = useState(4);
   const [mealTimes, setMealTimes] = useState<string[]>(MEAL_NAME_TEMPLATES[4].map((m) => m.time));
+  const [supper, setSupper] = useState(false);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   // Conta que já passou pelo onboarding (has_profile=true) mas nunca
@@ -88,13 +122,51 @@ function OnboardingContent({ token }: { token: string }) {
   // médicas que ela já preencheu antes.
   const [resumeMode, setResumeMode] = useState(false);
   const [checkingResume, setCheckingResume] = useState(true);
+  const [returned] = useState(readCheckoutReturn);
+  const [billing, setBilling] = useState<BillingStatus | null>(null);
+  const [paying, setPaying] = useState(false);
+  const [payNotice, setPayNotice] = useState("");
 
   useEffect(() => {
     let active = true;
-    Promise.all([nootrApi.getProfile(token), nootrApi.getPreferences(token)])
-      .then(([profile, prefs]) => {
+    let leaving = false;
+    Promise.all([nootrApi.getProfile(token), nootrApi.getPreferences(token), loadBilling(token, returned)])
+      .then(([profile, prefs, status]) => {
         if (!active) return;
+        // Pagamento pendente se resolve na Assinatura, nunca assinando de novo.
+        if (status.payment_pending) {
+          leaving = true;
+          router.replace("/plano");
+          return;
+        }
+        setBilling(status);
+        const stash = readStash();
+        if (stash) {
+          setFullName(stash.fullName);
+          setCountry(stash.country);
+          setCycle(stash.cycle);
+        }
+        if (status.billing_cycle) setCycle(status.billing_cycle);
+        if (returned.result) {
+          clearCheckoutReturn();
+          if (returned.result === "success" && status.active) {
+            setStep("allergies");
+          } else {
+            setStep("plan");
+            setPayNotice(
+              returned.result === "cancel"
+                ? "Pagamento não concluído. Nada foi cobrado."
+                : "Ainda não confirmamos o pagamento. Atualize a página em alguns instantes."
+            );
+          }
+        }
         if (profile.has_profile && !profile.pantry_complete) {
+          // Sem assinatura, a conta antiga paga primeiro e completa depois.
+          if (!status.active) {
+            leaving = true;
+            router.replace("/plano");
+            return;
+          }
           // Carrega o que a conta já tinha, não só a despensa: sem isso,
           // `savePantryAndContinue` mandava `allergies: []` (o estado local
           // nunca foi preenchido nesse modo) e apagava alergias reais já
@@ -102,16 +174,15 @@ function OnboardingContent({ token }: { token: string }) {
           // glúten de uma conta de teste real).
           setLikesPantry(prefs.pantry);
           setAllergies(prefs.allergies);
-          const medicalPrefix = "Condições médicas: ";
-          setMedicalConditions(
-            prefs.notes.startsWith(medicalPrefix) ? prefs.notes.slice(medicalPrefix.length) : ""
-          );
           setResumeMode(true);
           setStep("preferences");
         }
       })
+      .catch(() => {
+        // O passo 2 oferece tentar de novo quando o pagamento não carregou.
+      })
       .finally(() => {
-        if (active) setCheckingResume(false);
+        if (active && !leaving) setCheckingResume(false);
       });
     return () => {
       active = false;
@@ -127,7 +198,6 @@ function OnboardingContent({ token }: { token: string }) {
         allergies,
         likes: likesPantry,
         pantry: likesPantry,
-        notes: medicalConditions.trim() ? `Condições médicas: ${medicalConditions.trim()}` : undefined,
       });
       onSuccess();
     } catch (err) {
@@ -137,13 +207,59 @@ function OnboardingContent({ token }: { token: string }) {
     }
   }
 
+  // Voltar do Stripe pelo navegador restaura a página como estava.
+  useEffect(() => {
+    const restore = () => setPaying(false);
+    window.addEventListener("pageshow", restore);
+    return () => window.removeEventListener("pageshow", restore);
+  }, []);
+
+  async function pay() {
+    setError("");
+    setPayNotice("");
+    setPaying(true);
+    writeStash({ fullName, country, cycle });
+    try {
+      await goToCheckout(token, cycle, "onboarding");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não deu para abrir o pagamento. Tente de novo.");
+      setPaying(false);
+    }
+  }
+
+  const caloriesFilled = calorieCalculatorFilled(calState);
+  const [caloriesProblems, setCaloriesProblems] = useState<string[]>([]);
+
   function patchCal(patch: Partial<CalorieCalculatorState>) {
     setCalState((s) => ({ ...s, ...patch }));
+    setCaloriesProblems([]);
   }
+
+  // Valores impossíveis (ex: altura 1,83) só são apontados ao tentar continuar.
+  function continueFromCalories() {
+    const problems = calorieCalculatorProblems(calState);
+    setCaloriesProblems(problems);
+    if (problems.length === 0) setStep("meals");
+  }
+
+  const meals = mealList(mealCount, supper);
 
   function changeMealCount(count: number) {
     setMealCount(count);
+    setSupper(false);
     setMealTimes(MEAL_NAME_TEMPLATES[count].map((m) => m.time));
+  }
+
+  // Troca Lanche da manhã por Ceia (e vice-versa) sem perder os horários já ajustados.
+  function swapSnack() {
+    const next = mealList(mealCount, !supper);
+    setMealTimes(
+      next.map((meal) => {
+        const at = meals.findIndex((m) => m.name === meal.name);
+        return at >= 0 ? mealTimes[at] ?? meal.time : meal.time;
+      })
+    );
+    setSupper(!supper);
   }
 
   function changeMealTime(index: number, time: string) {
@@ -156,7 +272,7 @@ function OnboardingContent({ token }: { token: string }) {
     try {
       const profileBody = {
         full_name: fullName.trim() || undefined,
-        country, plan, billing_cycle: plan === "pro" ? proCycle : "mensal",
+        country, billing_cycle: billing?.billing_cycle ?? cycle,
         ...calorieCalculatorPayload(calState),
       };
       await nootrApi.updateProfile(token, profileBody);
@@ -164,10 +280,11 @@ function OnboardingContent({ token }: { token: string }) {
         allergies,
         likes: likesPantry,
         pantry: likesPantry,
-        notes: medicalConditions.trim() ? `Condições médicas: ${medicalConditions.trim()}` : undefined,
         meal_count: mealCount,
         meal_times: mealTimes,
+        meal_names: meals.map((m) => m.name),
       });
+      writeStash(null);
       router.replace("/dieta");
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não deu para salvar seus dados. Tente de novo.");
@@ -176,23 +293,26 @@ function OnboardingContent({ token }: { token: string }) {
   }
 
   if (checkingResume) {
-    return (
-      <div className="mx-auto max-w-lg py-10">
-        <div className="divider-orange mb-6" />
-        <p className="text-sm text-nootr-muted">Carregando…</p>
-      </div>
-    );
+    return <NootrLoader message={LOADING.onboarding} />;
   }
 
+  // Quem só voltou pra completar a despensa vê um passo avulso, sem contagem.
+  const stepNumber = resumeMode ? null : STEPS.indexOf(step) + 1;
+
   return (
-    <div className="mx-auto max-w-lg py-10">
+    <div className={`mx-auto py-10 ${step === "plan" ? "max-w-3xl" : "max-w-lg"}`}>
       <div className="divider-orange mb-6" />
+      {stepNumber !== null && (
+        <p className="label-caps text-nootr-orangeSoft" aria-live="polite">
+          Passo {stepNumber} de {STEPS.length}
+        </p>
+      )}
 
       {step === "country" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Antes de começar</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Vamos começar...</h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            Algumas informações rápidas pra deixar sua dieta do seu jeito.
+            Preencha algumas informações rápidas pra deixar sua dieta do seu jeito:
           </p>
           <div className="mt-6">
             <label className="label-caps">Nome completo</label>
@@ -217,53 +337,55 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "plan" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Escolha seu plano</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Sua assinatura</h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            Você pode trocar de plano a qualquer momento em Perfil.
+            Escolha o plano que mais faz sentido para você.
           </p>
 
-          <div className="mt-6 grid grid-cols-2 items-stretch gap-2.5 sm:gap-4">
-            <PlanCard
-              name="Basic"
-              price={formatPlanPrice("basic")}
-              features={BASIC_FEATURES}
-              cta={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlan("basic");
-                    setStep("allergies");
-                  }}
-                  className="btn-secondary w-full"
-                >
-                  Escolher
-                </button>
-              }
-            />
+          {payNotice && <p role="status" className="mt-4 text-sm text-nootr-gold">{payNotice}</p>}
+          {error && <p role="alert" className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
-            <PlanCard
-              name="Pro"
-              price={formatPlanPrice("pro", proCycle)}
-              billingNote={proCycle === "anual" ? PRO_ANNUAL_BILLING_NOTE : undefined}
-              cycleToggle={{ value: proCycle, onChange: setProCycle }}
-              badge="Mais escolhido"
-              highlighted
-              features={PRO_FEATURES}
-              soon={PRO_SOON}
-              bonus={PRO_BONUS}
-              cta={
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPlan("pro");
-                    setStep("allergies");
-                  }}
-                  className="btn-primary w-full"
-                >
-                  Escolher
+          <div className="mt-6">
+            {billing?.enabled && billing.active ? (
+              <div className="card mx-auto max-w-md text-center">
+                <p className="text-sm text-nootr-white">
+                  {billing.billing_cycle
+                    ? `Sua assinatura está ativa, plano ${billing.billing_cycle}.`
+                    : "Conta de administrador: acesso liberado, sem cobrança."}
+                </p>
+                <button type="button" onClick={() => setStep("allergies")} className="btn-primary mt-5 w-full py-3">
+                  Continuar
                 </button>
-              }
-            />
+              </div>
+            ) : (
+              <PricingCard
+                bonus
+                cycle={cycle}
+                onCycleChange={setCycle}
+                action={
+                  <button
+                    type="button"
+                    disabled={paying}
+                    onClick={() => {
+                      if (!billing) window.location.reload();
+                      else if (billing.enabled) void pay();
+                      else setStep("allergies");
+                    }}
+                    className="btn-primary w-full rounded-xl py-4 text-base"
+                  >
+                    {!billing ? (
+                      "Tentar de novo"
+                    ) : paying ? (
+                      "Abrindo o pagamento…"
+                    ) : (
+                      <>
+                        {billing.enabled ? "Ir para o pagamento" : "Continuar"} <span aria-hidden>→</span>
+                      </>
+                    )}
+                  </button>
+                }
+              />
+            )}
           </div>
 
           <button
@@ -278,20 +400,18 @@ function OnboardingContent({ token }: { token: string }) {
 
       {step === "allergies" && (
         <>
-          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Você tem alguma alergia alimentar?</h1>
+          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">
+            Você possui alguma alergia/intolerância alimentar?
+          </h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            A gente nunca sugere esses alimentos em nenhuma substituição. Se não tiver nenhuma, é só
-            continuar.
+            Esses alimentos serão evitados nas substituições.
+            <br />
+            Caso não haja nenhuma, clique em continuar.
           </p>
           <div className="mt-6">
-            <AllergyPicker
-              label="Alergias | Intolerâncias"
-              hint="Marque o que você tem."
-              value={allergies}
-              onChange={setAllergies}
-            />
+            <AllergyPicker label="Alergias | Intolerâncias" value={allergies} onChange={setAllergies} />
           </div>
-          <button type="button" onClick={() => setStep("medical")} className="btn-primary mt-8 w-full py-3">
+          <button type="button" onClick={() => setStep("preferences")} className="btn-primary mt-8 w-full py-3">
             Continuar
           </button>
           <button
@@ -304,58 +424,35 @@ function OnboardingContent({ token }: { token: string }) {
         </>
       )}
 
-      {step === "medical" && (
-        <>
-          <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Tem alguma condição médica?</h1>
-          <p className="mt-2 text-sm text-nootr-muted">
-            Ex: diabetes, hipertensão, algum transtorno alimentar. Isso ajuda o Nootr a levar em conta
-            nas sugestões. Pode deixar em branco se não for o seu caso.
-          </p>
-          <div className="mt-6">
-            <textarea
-              className="input-field min-h-[100px]"
-              value={medicalConditions}
-              onChange={(e) => setMedicalConditions(e.target.value)}
-              placeholder="Ex: diabetes tipo 2"
-            />
-          </div>
-
-          <button type="button" onClick={() => setStep("preferences")} className="btn-primary mt-8 w-full py-3">
-            Continuar
-          </button>
-          <button
-            type="button"
-            onClick={() => setStep("allergies")}
-            className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
-          >
-            ← voltar
-          </button>
-        </>
-      )}
-
       {step === "preferences" && (
         <>
           <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">O que você gosta ou costuma ter em casa?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            O Nootr prioriza esses alimentos nas substituições, sempre que fizerem sentido. Escolha pelo
-            menos 10 alimentos, sendo ao menos 3 fontes de proteína (ex: frango, ovo, feijão), 3 de
-            carboidrato (ex: arroz, batata doce, pão) e 2 de gordura (ex: azeite, castanha, abacate).
+            O Nootr prioriza esses alimentos nas substituições. Selecione:
           </p>
+          <div className="mt-4">
+            <PantryChecklist token={token} names={likesPantry} onStatus={setPantryComplete} />
+          </div>
           <div className="mt-6">
             <TacoTagListInput
               token={token}
-              label="Gosto e Costumo ter em casa"
-              hint="Escreva o nome do alimento e escolha entre as opções que aparecerem. Não achou o que procura? Depois dá pra cadastrar seus próprios alimentos, escanear código de barras ou criar receitas."
+              label="Alimentos que você gosta ou costuma ter em casa"
+              hideLabel
+              hint="Não há limite de alimentos, quanto mais informações, melhor o funcionamento do Nootr."
               value={likesPantry}
               onChange={setLikesPantry}
             />
           </div>
 
+          <p className="mt-6 text-sm text-nootr-muted">
+            Você pode criar e adicionar outros alimentos posteriormente, caso não encontre na lista ou esqueça.
+          </p>
+
           {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
 
           <button
             type="button"
-            disabled={saving}
+            disabled={saving || !pantryComplete}
             onClick={() => savePantryAndContinue(() => (resumeMode ? router.replace("/dieta") : setStep("calories")))}
             className="btn-primary mt-8 w-full py-3 disabled:opacity-60"
           >
@@ -364,7 +461,7 @@ function OnboardingContent({ token }: { token: string }) {
           {!resumeMode && (
             <button
               type="button"
-              onClick={() => setStep("medical")}
+              onClick={() => setStep("allergies")}
               className="mt-4 text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
             >
               ← voltar
@@ -377,14 +474,28 @@ function OnboardingContent({ token }: { token: string }) {
         <>
           <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Qual sua meta calórica?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            Defina manualmente ou deixe o Nootr calcular a partir dos seus dados. Isso já deixa seu
-            perfil pronto pra gerar uma dieta completa assim que você entrar.
+            Defina manualmente ou deixe o Nootr calcular a partir dos seus dados.
           </p>
           <div className="mt-6">
             <CalorieCalculator state={calState} onChange={patchCal} />
           </div>
 
-          <button type="button" onClick={() => setStep("meals")} className="btn-primary mt-8 w-full py-3">
+          {caloriesProblems.length > 0 && (
+            <div role="alert" className="mt-6 space-y-1 text-sm text-red-500">
+              {caloriesProblems.map((problem) => (
+                <p key={problem}>{problem}</p>
+              ))}
+            </div>
+          )}
+          {!caloriesFilled && (
+            <p className="mt-6 text-xs text-nootr-faint">Preencha todos os campos para continuar.</p>
+          )}
+          <button
+            type="button"
+            disabled={!caloriesFilled}
+            onClick={continueFromCalories}
+            className={`btn-primary w-full py-3 disabled:opacity-60 ${caloriesFilled && !caloriesProblems.length ? "mt-8" : "mt-3"}`}
+          >
             Continuar
           </button>
           <button
@@ -401,11 +512,10 @@ function OnboardingContent({ token }: { token: string }) {
         <>
           <h1 className="font-display text-2xl text-nootr-white sm:text-4xl">Quantas refeições você costuma fazer?</h1>
           <p className="mt-2 text-sm text-nootr-muted">
-            Usamos isso pra montar sua dieta pronta (Pro) no formato que você já está acostumado.
-            Menos de 4? Vamos usar 4 mesmo assim, pra manter as refeições balanceadas.
+            Usamos isso pra montar sua dieta pronta no formato que você já está acostumado.
           </p>
           <div className="mt-6 flex flex-wrap gap-2">
-            {[3, 4, 5, 6].map((count) => (
+            {[4, 5, 6].map((count) => (
               <button
                 key={count}
                 type="button"
@@ -418,9 +528,22 @@ function OnboardingContent({ token }: { token: string }) {
           </div>
 
           <div className="mt-6 space-y-3">
-            {MEAL_NAME_TEMPLATES[mealCount].map((meal, i) => (
+            {meals.map((meal, i) => (
               <div key={meal.name} className="flex items-center gap-3">
-                <label className="w-40 shrink-0 text-sm text-nootr-white">{meal.name}</label>
+                <div className="flex w-40 shrink-0 items-center gap-1.5">
+                  <label className="text-sm text-nootr-white">{meal.name}</label>
+                  {mealCount === 5 && (meal.name === MORNING_SNACK || meal.name === SUPPER) && (
+                    <button
+                      type="button"
+                      onClick={swapSnack}
+                      title={`Trocar por ${meal.name === SUPPER ? MORNING_SNACK : SUPPER}`}
+                      aria-label={`Trocar ${meal.name} por ${meal.name === SUPPER ? MORNING_SNACK : SUPPER}`}
+                      className="tap text-nootr-muted transition-colors hover:text-nootr-orangeSoft"
+                    >
+                      <Icon name="swap" size={16} />
+                    </button>
+                  )}
+                </div>
                 <input
                   type="time"
                   className="input-field"
@@ -450,5 +573,9 @@ function OnboardingContent({ token }: { token: string }) {
 }
 
 export default function OnboardingPage() {
-  return <RequireAuth>{(token) => <OnboardingContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NootrLoader message={LOADING.onboarding} />}>
+      {(token) => <OnboardingContent token={token} />}
+    </RequireAuth>
+  );
 }

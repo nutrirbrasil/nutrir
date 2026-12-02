@@ -1,12 +1,18 @@
 """Rotas Nootr, substituições com alimentos estruturados da TACO."""
-from fastapi import APIRouter, HTTPException
+from typing import Annotated
+
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.app.auth import CurrentUser, CurrentUserDep
-from backend.app.services import ai, day_topup, diet_engine, energy, food_matcher, plan_limits, repository
+from backend.app.services import ai, day_topup, diet_engine, energy, food_matcher, limits, repository
+from backend.app.services.locks import one_at_a_time
 from backend.app.services.nutrition import resolve_food
 
 router = APIRouter(prefix="/nootr/substitutions", tags=["Nootr - Substituições"])
+
+# Nome de alimento: o mesmo teto dos alimentos cadastrados no app.
+FoodName = Annotated[str, Field(max_length=120)]
 
 ACTION_LABELS = {
     "ate_different": "Comi algo diferente",
@@ -49,17 +55,17 @@ class FoodIn(BaseModel):
 
 class SubstitutionRequest(BaseModel):
     action: str = Field(description="ate_different | will_eat_different | missing_food")
-    meal_id: str | None = None
+    meal_id: str | None = Field(default=None, max_length=100)
     foods: list[FoodIn] = Field(default_factory=list, max_length=15)
     # ate_different / will_eat_different: nomes (como salvos na refeição) dos
     # alimentos planejados que a pessoa NÃO comeu, o resto da refeição
     # continua igual. `foods` é o que ela comeu no lugar (pode ficar vazio =
     # "nada no lugar"). Se `skipped_food_names` vier vazio e `foods` tiver
     # itens, é uma adição por cima do planejado (não uma troca).
-    skipped_food_names: list[str] = Field(default_factory=list, max_length=15)
+    skipped_food_names: list[FoodName] = Field(default_factory=list, max_length=15)
     # Só para will_eat_different: refeições que a pessoa já comeu hoje (não
     # dá pra inferir só pelo horário planejado), ficam de fora do reajuste.
-    already_eaten_meal_ids: list[str] = Field(default_factory=list, max_length=10)
+    already_eaten_meal_ids: list[Annotated[str, Field(max_length=100)]] = Field(default_factory=list, max_length=10)
     # Só para missing_food: nome (exibido) do alimento da refeição que falta.
     missing_food_name: str | None = Field(default=None, max_length=120)
 
@@ -86,7 +92,9 @@ def _targets_from_profile(user: CurrentUser, day_plan: dict) -> dict:
 
 @router.get("/missing-food-options")
 def missing_food_options(
-    food_name: str, anchor_kcal: float | None = None, user: CurrentUser = CurrentUserDep,
+    food_name: str = Query(min_length=1, max_length=120),
+    anchor_kcal: float | None = None,
+    user: CurrentUser = CurrentUserDep,
 ):
     """
     Para "Estou em falta": resolve o perfil de macro do alimento que falta
@@ -148,16 +156,68 @@ class AlternativesRequest(BaseModel):
     # cai no padrão genérico de 150g, que pra alimento denso (ex: azeite,
     # queijo) infla a sugestão bem além do que a troca precisa.
     anchor_kcal: float | None = None
+    # True no segundo toque ("Buscar novos alimentos"): pede opções diferentes.
+    more: bool = False
 
 
 @router.post("/alternatives")
 def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentUserDep):
-    """"Buscar outros alimentos": pergunta pra IA o que pode substituir o item em falta (mesma função nutricional) e casa cada sugestão na TACO."""
+    """
+    "Outras opções": pergunta pra IA o que pode substituir o item em falta
+    (mesma função nutricional) e casa cada sugestão na TACO.
+
+    São no máximo 2 buscas de IA por alimento por dia. A segunda traz opções
+    diferentes. Sem direito a busca nova (ou numa tela recarregada), devolve o
+    que já tinha sido encontrado, sem chamar a IA.
+    """
+    key = food_matcher.normalize(body.missing_food_name)[:120] or "alimento"
+    today = repository.today_iso()
+    with one_at_a_time(user.id, "ia"):
+        searches = repository.list_ai_searches(user, today)
+        mine = [s for s in searches if s["food_key"] == key]
+        role = _missing_role(body)
+        found = [m for s in mine for m in s["results"] if _same_role(role, m)]
+        if mine and (not body.more or len(mine) >= limits.AI_SEARCHES_PER_FOOD):
+            return {"suggestions": found, "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine), 0)}
+        # Só a busca nova gasta um uso do limite diário, rever o que já veio não.
+        day_plan = repository.get_or_create_day_plan(user)
+        if day_plan is None:
+            raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
+        used, _limit = limits.check_daily_ai(day_plan)
+
+        new = _search_alternatives(body, user, found, role)
+        repository.insert_ai_search(user, today, key, new)
+        repository.record_ai_use(user, day_plan["id"], used + 1)
+        return {
+            "suggestions": found + new,
+            "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine) - 1, 0),
+        }
+
+
+def _missing_role(body: AlternativesRequest) -> str:
+    """Macro que o alimento em falta cumpre na refeição."""
+    missing = food_matcher.find_food(body.missing_food_name, anchor_kcal=body.anchor_kcal, exact_anchor=True)
+    return food_matcher.macro_profile(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
+
+
+def _same_role(role: str, match: dict) -> bool:
+    return food_matcher.fills_same_role(
+        role, match["calories"], match["protein_g"], match["carbs_g"], match["fat_g"],
+    )
+
+
+def _search_alternatives(
+    body: AlternativesRequest, user: CurrentUser, found: list[dict], role: str,
+) -> list[dict]:
+    """Uma busca de IA, sem repetir o que já foi encontrado (`found`)."""
     prefs = repository.get_preferences(user) or {}
     preferred_ids = food_matcher.preferred_taco_ids([*prefs.get("likes", []), *prefs.get("pantry", [])])
     tie_resolver = ai.build_country_tie_resolver((repository.get_profile(user) or {}).get("country") or "BR")
     try:
-        names = ai.suggest_substitutes(body.missing_food_name, prefs)
+        names = ai.suggest_substitutes(
+            body.missing_food_name, prefs, exclude=[m["name"] for m in found],
+            role=food_matcher.role_label(role),
+        )
     except ai.AIError as exc:
         raise HTTPException(
             status_code=502, detail="Não consegui buscar sugestões agora, tente de novo em instantes.",
@@ -196,7 +256,18 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
             and m["taco_id"] not in disliked_ids
         )
     ]
-    return {"suggestions": matches}
+    # A IA pode repetir mesmo avisada, e nomes diferentes podem cair no mesmo
+    # alimento da base: a garantia de "só novidade" é aqui.
+    seen = {m.get("taco_id") or food_matcher.normalize(m["name"]) for m in found}
+    fresh = []
+    for match in matches:
+        identity = match.get("taco_id") or food_matcher.normalize(match["name"])
+        # A mesma garantia vale pra função: proteína só se repõe com proteína,
+        # mesmo que a IA se distraia.
+        if identity not in seen and _same_role(role, match):
+            seen.add(identity)
+            fresh.append(match)
+    return fresh
 
 
 def _macro_gap(missing_food: dict | None, substitute_foods: list[dict]) -> str | None:
@@ -224,25 +295,16 @@ def _macro_gap(missing_food: dict | None, substitute_foods: list[dict]) -> str |
 
 @router.post("")
 def suggest_substitution(body: SubstitutionRequest, user: CurrentUser = CurrentUserDep):
+    with one_at_a_time(user.id, "ia"):
+        return _apply_substitution(body, user)
+
+
+def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
     # O plano do dia já reflete substituições anteriores de hoje: novos ajustes
     # compõem em cima dele, não sobre o template original.
     day_plan = repository.get_or_create_day_plan(user)
     if day_plan is None:
         raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
-
-    # Basic: no máximo N substituições por dia (Pro é ilimitado). Conta as de
-    # hoje ANTES de fazer o trabalho, pra não gastar chamadas de IA à toa.
-    profile = repository.get_profile(user)
-    if not plan_limits.is_pro(profile):
-        used = repository.count_substitutions_on(user, day_plan["plan_date"])
-        if used >= plan_limits.BASIC_DAILY_SUBSTITUTIONS:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"Você atingiu o limite de {plan_limits.BASIC_DAILY_SUBSTITUTIONS} "
-                    "substituições por dia do plano Basic. No Pro, são ilimitadas."
-                ),
-            )
 
     if body.meal_id and not any(m["id"] == body.meal_id for m in day_plan["meals"]):
         raise HTTPException(status_code=404, detail="Refeição não encontrada")
@@ -250,6 +312,7 @@ def suggest_substitution(body: SubstitutionRequest, user: CurrentUser = CurrentU
     if body.action in ("ate_different", "will_eat_different") and not body.skipped_food_names and not body.foods:
         raise HTTPException(status_code=400, detail="Sinalize o que não comeu ou o que comeu a mais.")
 
+    used, limit = limits.check_daily_ai(day_plan)
     foods = _scale_foods(body.foods)
     targets = _targets_from_profile(user, day_plan)
 
@@ -391,7 +454,12 @@ def suggest_substitution(body: SubstitutionRequest, user: CurrentUser = CurrentU
         },
     )
 
+    # Um ajuste aplicado gasta um uso, não importa quantas chamadas fez por dentro.
+    repository.record_ai_use(user, day_plan["id"], used + 1)
+
     return {
+        "remaining": max(limit - used - 1, 0),
+        "limit": limit,
         "action": body.action,
         "action_label": ACTION_LABELS.get(body.action, body.action),
         "input": description,

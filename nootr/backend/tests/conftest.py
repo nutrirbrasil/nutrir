@@ -1,6 +1,19 @@
 import httpx
 import pytest
 
+from backend.app.config import get_settings
+
+
+@pytest.fixture(autouse=True)
+def _billing_off(monkeypatch):
+    """O .env da máquina pode ter o pagamento ligado: nos testes ele começa
+    sempre desligado e sem chaves. Quem testa pagamento liga no próprio teste."""
+    settings = get_settings()
+    monkeypatch.setattr(settings, "billing_enabled", False)
+    for name in ("stripe_secret_key", "stripe_webhook_secret", "stripe_price_monthly",
+                 "stripe_price_annual", "supabase_service_key"):
+        monkeypatch.setattr(settings, name, "")
+
 
 @pytest.fixture(autouse=True)
 def _no_real_gemini_calls(monkeypatch):

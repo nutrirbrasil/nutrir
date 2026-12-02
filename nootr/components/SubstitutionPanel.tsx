@@ -4,10 +4,11 @@ import { Suspense, useEffect, useMemo, useState } from "react";
 import Image from "next/image";
 import Link from "next/link";
 import { useSearchParams } from "next/navigation";
-import { SkeletonPage } from "@/components/Skeleton";
+import { NooLoader } from "@/components/Loaders";
 import { nootrApi } from "@/lib/api";
+import { QuickActions } from "@/components/QuickActions";
 import { FoodAdder, AddedFoodList, addedFoodToInput, absoluteFoodToAdded, type AddedFood } from "@/components/FoodAdder";
-import { gramsSuffix } from "@/lib/units";
+import { formatQuantityWithGrams } from "@/lib/units";
 import type {
   Meal,
   PantryMatch,
@@ -41,12 +42,6 @@ const ACTION_LABELS: Record<SubstitutionAction, string> = {
   will_eat_different: "Vou comer algo diferente",
   missing_food: "Estou em falta",
 };
-
-const ACTION_CARDS: { id: SubstitutionAction; tag: string; desc: string }[] = [
-  { id: "ate_different", tag: "Past", desc: "Registre o que comeu e ajustamos o resto do dia." },
-  { id: "will_eat_different", tag: "Future", desc: "Planeje uma refeição fora do plano antes de comer." },
-  { id: "missing_food", tag: "Now", desc: "Troque um alimento que não tem por outro equivalente." },
-];
 
 // A mesma pergunta muda de tempo verbal por ação (já aconteceu, vai
 // acontecer, ou é uma falta agora), ver docstring do módulo no backend
@@ -146,7 +141,14 @@ function SingleChecklist<T>({
   );
 }
 
-function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
+type PanelProps = {
+  token: string;
+  meals: Meal[];
+  /** Chamado depois de um ajuste ou busca, que gastam o limite diário de IA. */
+  onAiUse?: () => void;
+};
+
+function SubstituirForm({ token, meals, onAiUse }: PanelProps) {
   const searchParams = useSearchParams();
   const acaoParam = searchParams.get("acao") as SubstitutionAction | null;
   const initialAction = acaoParam && acaoParam in ACTION_LABELS ? acaoParam : null;
@@ -177,17 +179,23 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
   const [undoing, setUndoing] = useState(false);
   const [undone, setUndone] = useState(false);
 
-  // "Estou em falta": opções da despensa (mesmo perfil), sugestões da IA e
-  // atalho pra cadastrar um alimento novo na despensa na hora.
+  // "Estou em falta": opções da despensa (mesmo perfil) e sugestões da IA.
   const [pantryMatches, setPantryMatches] = useState<PantryMatch[]>([]);
   const [loadingMatches, setLoadingMatches] = useState(false);
   const [alternatives, setAlternatives] = useState<PantryMatch[]>([]);
   const [loadingAlternatives, setLoadingAlternatives] = useState(false);
-  const [alternativesFetched, setAlternativesFetched] = useState(false);
-  const [showAddNew, setShowAddNew] = useState(false);
+  // null = ainda não buscou; depois, quantas buscas de IA ainda restam.
+  const [searchesLeft, setSearchesLeft] = useState<number | null>(null);
+  // Aviso quando a busca nova não achou nada diferente.
+  const [searchNote, setSearchNote] = useState("");
   const [preferences, setPreferences] = useState<Preferences | null>(null);
 
   const selectedMeal = useMemo(() => meals.find((m) => m.id === mealId) ?? null, [meals, mealId]);
+
+  // O que já aparece em "Da sua despensa" não se repete nas sugestões da IA.
+  const notInPantry = (list: PantryMatch[]) =>
+    list.filter((a) => !pantryMatches.some((p) => (p.taco_id ?? p.name) === (a.taco_id ?? a.name)));
+  const aiOptions = notInPantry(alternatives);
 
   const swapSummary = useMemo(() => {
     if (action === "missing_food") return "";
@@ -227,8 +235,8 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
   useEffect(() => {
     setPantryMatches([]);
     setAlternatives([]);
-    setAlternativesFetched(false);
-    setShowAddNew(false);
+    setSearchesLeft(null);
+    setSearchNote("");
     if (action !== "missing_food" || !missingFoodName) return;
     let active = true;
     setLoadingMatches(true);
@@ -263,14 +271,21 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
   }
 
   async function handleShowAlternatives() {
-    if (alternativesFetched) return;
+    if (searchesLeft === 0) return;
     setLoadingAlternatives(true);
     setError("");
+    setSearchNote("");
     try {
       const missingFoodKcal = selectedMeal?.foods.find((f) => f.name === missingFoodName)?.calories;
-      const data = await nootrApi.suggestAlternatives(token, missingFoodName, missingFoodKcal);
+      const data = await nootrApi.suggestAlternatives(
+        token, missingFoodName, missingFoodKcal, searchesLeft !== null
+      );
+      if (notInPantry(data.suggestions).length <= aiOptions.length) {
+        setSearchNote("Não encontrei opções diferentes para este alimento.");
+      }
       setAlternatives(data.suggestions);
-      setAlternativesFetched(true);
+      setSearchesLeft(data.searches_left);
+      onAiUse?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não deu para buscar alternativas. Tente de novo.");
     } finally {
@@ -346,6 +361,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
         missing_food_name: action === "missing_food" ? missingFoodName : undefined,
       });
       setResult(data);
+      onAiUse?.();
     } catch (err) {
       setError(err instanceof Error ? err.message : "Não deu para processar seu pedido agora. Tente de novo.");
     } finally {
@@ -367,29 +383,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
     );
   }
 
-  if (!action) {
-    return (
-      <div className="grid gap-4 sm:grid-cols-3">
-        {ACTION_CARDS.map((c) => (
-          <button
-            key={c.id}
-            type="button"
-            onClick={() => switchAction(c.id)}
-            className="group card card-hover relative overflow-hidden text-center"
-          >
-            <p className="text-lg font-semibold uppercase tracking-caps text-nootr-orange">
-              {c.tag}
-            </p>
-            <h3 className="mt-2 text-[15px] font-semibold text-nootr-white">{ACTION_LABELS[c.id]}</h3>
-            <p className="mt-1.5 text-sm leading-relaxed text-nootr-muted">{c.desc}</p>
-            <span className="mt-4 inline-block text-xs font-medium text-nootr-orangeSoft opacity-0 transition-opacity group-hover:opacity-100">
-              Começar →
-            </span>
-          </button>
-        ))}
-      </div>
-    );
-  }
+  if (!action) return <QuickActions onSelect={switchAction} />;
 
   const canSubmit =
     !!mealId &&
@@ -472,7 +466,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                     items={selectedMeal.foods}
                     getId={(f) => f.name}
                     getLabel={(f) => f.name}
-                    getSub={(f) => `${f.quantity}${gramsSuffix(f.quantity, f.grams)}`}
+                    getSub={(f) => formatQuantityWithGrams(f.quantity, f.grams)}
                     onSelect={(name) => {
                       setMissingFoodName(name);
                       setFoodStepConfirmed(true);
@@ -502,8 +496,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                               {f.name}
                             </span>
                             <span className="ml-auto shrink-0 text-xs text-nootr-faint">
-                              {f.quantity}
-                              {gramsSuffix(f.quantity, f.grams)}
+                              {formatQuantityWithGrams(f.quantity, f.grams)}
                             </span>
                           </label>
                         );
@@ -580,42 +573,35 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                   <p className="text-xs text-nootr-muted">
                     Esses itens não estão disponíveis também ou não gostou de nenhuma opção?
                   </p>
-                  <div className="mt-2 flex flex-wrap justify-center gap-2">
+                  {searchesLeft === 0 ? (
+                    <p className="mt-2 text-xs text-nootr-faint">
+                      Você já viu todas as opções da IA para este alimento hoje.
+                    </p>
+                  ) : (
                     <button
                       type="button"
                       onClick={handleShowAlternatives}
                       disabled={loadingAlternatives}
-                      className="btn-secondary px-3 py-1.5 text-xs"
+                      className="btn-secondary mt-2 px-4 py-2 text-xs"
                     >
-                      {loadingAlternatives ? "Pensando…" : "Buscar outros alimentos"}
+                      {loadingAlternatives
+                        ? "Pensando…"
+                        : searchesLeft === null
+                        ? "Outras opções"
+                        : "Buscar novos alimentos"}
                     </button>
-                    <button
-                      type="button"
-                      onClick={() => setShowAddNew((v) => !v)}
-                      className={`chip ${showAddNew ? "chip-active" : ""}`}
-                    >
-                      Adicionar novo alimento
-                    </button>
-                  </div>
+                  )}
+                  {searchNote && <p className="mt-2 text-xs text-nootr-orangeSoft">{searchNote}</p>}
                 </div>
 
-                {alternatives.length > 0 && (
+                {aiOptions.length > 0 && (
                   <div>
                     <p className="mb-1.5 text-xs text-nootr-muted">Sugestões da IA:</p>
                     <div className="grid gap-1.5 sm:grid-cols-2">
-                      {alternatives.map((m, i) => (
+                      {aiOptions.map((m, i) => (
                         <PantryMatchCard key={`${m.taco_id ?? "c"}-${i}`} match={m} onAdd={() => addMatch(m)} />
                       ))}
                     </div>
-                  </div>
-                )}
-
-                {showAddNew && (
-                  <div className="rounded-xl bg-nootr-black/40 p-3">
-                    <p className="mb-2 text-[11px] font-semibold uppercase tracking-caps text-nootr-orangeSoft">
-                      Adicionar à despensa
-                    </p>
-                    <FoodAdder token={token} onAdd={handleAddNewFood} />
                   </div>
                 )}
               </div>
@@ -635,7 +621,12 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                 onEdit={(i, f) => setFoods((prev) => prev.map((x, j) => (j === i ? f : x)))}
               />
               <div className="mt-2">
-                <FoodAdder token={token} onAdd={(f) => setFoods((prev) => [...prev, f])} />
+                <FoodAdder
+                  token={token}
+                  // Em falta, o que entra no lugar é algo que a pessoa tem em
+                  // casa: vai junto pra despensa.
+                  onAdd={action === "missing_food" ? handleAddNewFood : (f) => setFoods((prev) => [...prev, f])}
+                />
               </div>
             </div>
 
@@ -779,7 +770,7 @@ function SubstituirForm({ token, meals }: { token: string; meals: Meal[] }) {
                                 {ch && (ch.kind === "increased" || ch.kind === "decreased") && (
                                   <span className="mr-1.5 text-nootr-faint line-through">{ch.from}</span>
                                 )}
-                                {f.quantity}{gramsSuffix(f.quantity, f.grams)} · {Math.round(f.calories)} kcal
+                                {formatQuantityWithGrams(f.quantity, f.grams)} · {Math.round(f.calories)} kcal
                               </span>
                             </li>
                           );
@@ -836,10 +827,10 @@ function MacroRow({
   );
 }
 
-export function SubstitutionPanel({ token, meals }: { token: string; meals: Meal[] }) {
+export function SubstitutionPanel(props: PanelProps) {
   return (
-    <Suspense fallback={<SkeletonPage cards={2} />}>
-      <SubstituirForm token={token} meals={meals} />
+    <Suspense fallback={<NooLoader />}>
+      <SubstituirForm {...props} />
     </Suspense>
   );
 }

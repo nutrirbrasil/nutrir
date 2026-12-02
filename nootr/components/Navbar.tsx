@@ -2,7 +2,6 @@
 
 import Image from "next/image";
 import Link from "next/link";
-import { useRouter } from "next/navigation";
 import { useAuth } from "@/components/AuthProvider";
 import { HamburgerMenu } from "@/components/HamburgerMenu";
 import { LanguageMenu } from "@/components/LanguageMenu";
@@ -11,13 +10,7 @@ import { appUrl } from "@/lib/site";
 /** `site`: página de vendas (logo, idioma e "Registrar minha dieta"). `app`: o aplicativo, só com o logo e o
  * menu da conta: a navegação Homepage, Dieta e Noo fica na barra de baixo (ver BottomNav). */
 export function Navbar({ variant = "app" }: { variant?: "site" | "app" }) {
-  const router = useRouter();
-  const { session, signOut } = useAuth();
-
-  async function handleSignOut() {
-    await signOut();
-    router.push("/login");
-  }
+  const { session } = useAuth();
 
   return (
     <header className="sticky top-0 z-50 border-b border-nootr-line bg-nootr-black/85 backdrop-blur-md">
@@ -41,14 +34,16 @@ export function Navbar({ variant = "app" }: { variant?: "site" | "app" }) {
                 href={appUrl("/login?modo=cadastro")}
                 className="btn-primary gap-1.5 whitespace-nowrap px-2.5 py-2 text-[12px] sm:gap-2 sm:px-4 sm:text-[13px]"
               >
-                Registrar minha dieta
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
+                <span>
+                  Registrar <span className="max-[359px]:hidden">minha </span>dieta
+                </span>
+                <svg className="max-[359px]:hidden" width="16" height="16" viewBox="0 0 16 16" fill="none" aria-hidden>
                   <path d="M3 8h10M9 4l4 4-4 4" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
                 </svg>
               </Link>
             </div>
           ) : session ? (
-            <HamburgerMenu onSignOut={handleSignOut} />
+            <HamburgerMenu />
           ) : (
             <Link
               href="/login"

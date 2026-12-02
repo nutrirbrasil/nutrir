@@ -47,6 +47,49 @@ def test_meal_template_clamps_below_4_to_4():
     assert len(meal_planning.meal_template(3)) == 4
 
 
+_FIVE_WITH_SUPPER = ["Café da manhã", "Almoço", "Lanche da tarde", "Jantar", "Ceia"]
+
+
+def test_chosen_meals_replace_the_default_template():
+    template = meal_planning.meal_template(5, _FIVE_WITH_SUPPER)
+    assert [n for n, _ in template] == _FIVE_WITH_SUPPER
+    assert [t for _, t in template] == ["07:00", "12:30", "16:00", "20:00", "22:00"]
+    default = meal_planning.meal_template(5)
+    assert "Lanche da manhã" in [n for n, _ in default] and "Ceia" not in [n for n, _ in default]
+
+
+def test_chosen_times_are_used_when_complete_and_valid():
+    times = ["06:30", "12:00", "15:30", "19:30", "21:30"]
+    assert [t for _, t in meal_planning.meal_template(5, _FIVE_WITH_SUPPER, times)] == times
+    # Sem nomes escolhidos, os horários ainda valem no template padrão.
+    assert [t for _, t in meal_planning.meal_template(4, None, ["06:00", "12:00", "15:00", "19:00"])] == [
+        "06:00", "12:00", "15:00", "19:00",
+    ]
+    # Horário quebrado ou lista incompleta: volta ao padrão.
+    assert meal_planning.meal_template(4, None, ["25:00", "12:00", "15:00", "19:00"]) == meal_planning.MEAL_TEMPLATES[4]
+    assert meal_planning.meal_template(4, None, ["06:00"]) == meal_planning.MEAL_TEMPLATES[4]
+
+
+def test_invalid_chosen_meals_fall_back_to_the_default():
+    default5 = meal_planning.MEAL_TEMPLATES[5]
+    for bad in (
+        ["Café da manhã", "Almoço", "Jantar", "Jantar", "Ceia"],            # repetido
+        ["Café da manhã", "Almoço", "Lanche da tarde", "Jantar", "Pizza"],  # desconhecido
+        ["Café da manhã", "Lanche da manhã", "Lanche da tarde", "Ceia", "Café da manhã"],
+        ["Café da manhã", "Almoço", "Jantar"],                              # menos de 4
+        ["Café da manhã", "Lanche da manhã", "Lanche da tarde", "Ceia", "Almoço"],  # sem jantar
+    ):
+        assert meal_planning.meal_template(5, bad) == default5, bad
+    # Nomes de outro tamanho que o pedido também não valem.
+    assert meal_planning.meal_template(6, _FIVE_WITH_SUPPER) == meal_planning.MEAL_TEMPLATES[6]
+
+
+def test_targets_follow_the_chosen_meals():
+    targets = meal_planning.meal_plan_targets(5, 2000, 150, names=_FIVE_WITH_SUPPER)
+    assert [t["name"] for t in targets] == _FIVE_WITH_SUPPER
+    assert sum(t["calories"] for t in targets) in range(1995, 2006)
+
+
 def test_meal_template_known_counts():
     names4 = [n for n, _ in meal_planning.meal_template(4)]
     assert names4 == ["Café da manhã", "Almoço", "Lanche da tarde", "Jantar"]

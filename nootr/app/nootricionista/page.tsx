@@ -3,7 +3,7 @@
 import Link from "next/link";
 import { RequireAuth } from "@/components/RequireAuth";
 import { Icon } from "@/components/Icon";
-import { SkeletonPage } from "@/components/Skeleton";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 import { nootrApi } from "@/lib/api";
 import type { Profile } from "@/lib/types";
 import {
@@ -31,18 +31,11 @@ function NootricionistaContent({ token }: { token: string }) {
 
   if (loading) {
     return (
-      <div className="mx-auto max-w-2xl px-4 py-10">
-        <SkeletonPage cards={2} />
-      </div>
+      <NootrLoader message={LOADING.nootricionista} />
     );
   }
 
-  const plan = profile?.plan || "basic";
-  const billingCycle = profile?.billing_cycle || "mensal";
-
-  const showBasicCTA = plan === "basic";
-  const showMonthlyCTA = plan === "pro" && billingCycle === "mensal";
-  const showAnnualCTA = plan === "pro" && billingCycle === "anual";
+  const annual = profile?.billing_cycle === "anual";
 
   // URLs para Pauli com desconto dinâmico
   const pauliNootrAnnualUrl = "https://pauli.nutrirpicarras.com.br/nootr?plan=annual";
@@ -53,8 +46,9 @@ function NootricionistaContent({ token }: { token: string }) {
       <div className="rise-in">
         <div className="divider-orange mb-4" />
         <div className="flex items-start gap-4">
-          <span className="icon-badge-lg mt-1">
-            <Icon name="handshake" size={22} />
+          <span className="icon-badge mt-1">
+            <Icon name="handshake" size={26} strokeWidth={1.6} className="sm:hidden" />
+            <Icon name="handshake" size={32} strokeWidth={1.6} className="hidden sm:block" />
           </span>
           <div>
             <p className="label-caps text-nootr-orangeSoft">Nutricionista + Nootr</p>
@@ -137,22 +131,22 @@ function NootricionistaContent({ token }: { token: string }) {
 
       {/* Seção 3: Oferta de Desconto */}
       <div className="card mt-6 bg-nootr-ember/20">
-        <p className="label-caps text-nootr-orangeSoft">Bônus do Nootr Pro</p>
+        <p className="label-caps text-nootr-orangeSoft">Bônus da assinatura</p>
         <h2 className="mt-2 font-display text-2xl italic text-nootr-white">Seu desconto com a nutricionista</h2>
         <p className="mt-3 text-sm text-nootr-muted">
-          Você já está investindo em si mesmo com o Nootr Pro, e sabe que o Nootr não substitui um
+          Você já está investindo em si mesmo com o Nootr, e sabe que o Nootr não substitui um
           nutricionista. Por isso preparamos um desconto exclusivo pra você dar o próximo passo: o
           acompanhamento com a própria nutricionista cofundadora do Nootr.
         </p>
 
         <div className="mt-6 space-y-4">
-          {/* Desconto do Pro Mensal */}
+          {/* Desconto do mensal */}
           <div className="rounded-lg bg-nootr-line/10 p-4">
             <div className="flex items-baseline gap-2">
               <span className="font-display text-3xl text-nootr-white">{PCT_MONTHLY}%</span>
               <span className="text-xs text-nootr-muted">de desconto</span>
             </div>
-            <p className="mt-2 text-xs font-semibold text-nootr-white">Plano Pro Mensal</p>
+            <p className="mt-2 text-xs font-semibold text-nootr-white">Plano mensal</p>
             <p className="mt-2 text-xs text-nootr-muted">
               Você está testando a jornada mês a mês. Para incentivar você a continuar motivado, a
               primeira consulta ou plano sai <strong>{PCT_MONTHLY}% mais barato</strong> pra você experimentar o
@@ -160,13 +154,13 @@ function NootricionistaContent({ token }: { token: string }) {
             </p>
           </div>
 
-          {/* Desconto do Pro Anual */}
+          {/* Desconto do anual */}
           <div className="rounded-lg bg-nootr-orangeSoft/10 p-4">
             <div className="flex items-baseline gap-2">
               <span className="font-display text-3xl text-nootr-white">{PCT_ANNUAL}%</span>
               <span className="text-xs text-nootr-muted">de desconto</span>
             </div>
-            <p className="mt-2 text-xs font-semibold text-nootr-orangeSoft">Plano Pro Anual</p>
+            <p className="mt-2 text-xs font-semibold text-nootr-orangeSoft">Plano anual</p>
             <p className="mt-2 text-xs text-nootr-muted">
               Você já se comprometeu com um ano de transformação. Por isso, em forma de agradecimento e
               de incentivo, você receberá o <strong>desconto máximo</strong>.
@@ -181,33 +175,18 @@ function NootricionistaContent({ token }: { token: string }) {
 
         {/* CTAs Dinâmicas */}
         <div className="mt-6 border-t border-nootr-line/30 pt-6">
-          {showBasicCTA && (
+          {annual ? (
             <>
-              <p className="text-sm text-nootr-muted">
-                Você está no plano Basic. Pra ter o desconto com a nutricionista, migre pro plano Pro.
-              </p>
-              <p className="mt-2 text-sm text-nootr-muted">
-                Assine o plano Pro anual e garanta {PCT_ANNUAL}% de desconto na mensalidade do Nootr e no
-                acompanhamento nutricional.
-              </p>
-              <div className="mt-5 flex flex-wrap gap-3">
-                <Link href="/plano" className="btn-primary inline-flex">
-                  Migrar para o Pro
-                </Link>
-                <Link href="/plano" className="btn-secondary inline-flex">
-                  Assinar o plano Pro anual ({PCT_ANNUAL}% off)
-                </Link>
-              </div>
+              <p className="text-sm text-nootr-white">Você está no plano anual.</p>
+              <a href={pauliNootrAnnualUrl} className="btn-primary mt-5 inline-flex">
+                Conhecer a nutricionista ({PCT_ANNUAL}% off) →
+              </a>
             </>
-          )}
-
-          {showMonthlyCTA && (
+          ) : (
             <>
-              <p className="text-sm text-nootr-white">
-                Você está no plano Pro mensal.
-              </p>
+              <p className="text-sm text-nootr-white">Você está no plano mensal.</p>
               <p className="mt-2 text-sm text-nootr-muted">
-                Assine o plano Pro anual e garanta {PCT_ANNUAL}% de desconto na mensalidade do Nootr e no
+                Mude para o anual, pague menos por mês no Nootr e leve {PCT_ANNUAL}% de desconto no
                 acompanhamento nutricional.
               </p>
               <div className="mt-5 flex flex-wrap gap-3">
@@ -215,23 +194,9 @@ function NootricionistaContent({ token }: { token: string }) {
                   Conhecer a nutricionista ({PCT_MONTHLY}% off)
                 </a>
                 <Link href="/plano" className="btn-secondary inline-flex">
-                  Assinar o plano Pro anual ({PCT_ANNUAL}% off)
+                  Mudar para o anual ({PCT_ANNUAL}% off)
                 </Link>
               </div>
-            </>
-          )}
-
-          {showAnnualCTA && (
-            <>
-              <p className="text-sm text-nootr-white">
-                Você está no plano Pro anual.
-              </p>
-              <a
-                href={pauliNootrAnnualUrl}
-                className="btn-primary mt-5 inline-flex"
-              >
-                Conhecer a nutricionista ({PCT_ANNUAL}% off) →
-              </a>
             </>
           )}
         </div>
@@ -242,7 +207,7 @@ function NootricionistaContent({ token }: { token: string }) {
 
 export default function NootricionistaPage() {
   return (
-    <RequireAuth>
+    <RequireAuth fallback={<NootrLoader message={LOADING.nootricionista} />}>
       {(token) => <NootricionistaContent token={token} />}
     </RequireAuth>
   );

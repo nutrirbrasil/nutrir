@@ -115,6 +115,7 @@ export interface TacoFoodResult {
   protein_g: number | null;
   carbs_g: number | null;
   fat_g: number | null;
+  portion_g?: number | null; // porção cadastrada, só em alimento próprio
   pending_approval: boolean; // alimento próprio ainda não revisado pra entrar na base geral
 }
 
@@ -126,6 +127,7 @@ export interface CustomFoodInput {
   fat_100g: number;
   fiber_100g?: number;
   sodium_100mg?: number;
+  portion_g?: number | null;
 }
 
 export interface CustomFood extends CustomFoodInput {
@@ -138,7 +140,6 @@ export interface CustomFood extends CustomFoodInput {
   created_at: string;
 }
 
-export type Plan = "basic" | "pro";
 export type Formula = "manual" | "harris_benedict" | "mifflin_st_jeor";
 export type Objective = "weight_loss" | "hypertrophy" | "recomposition";
 export type ActivityLevel = "sedentario" | "leve" | "moderado" | "intenso" | "atleta";
@@ -147,6 +148,28 @@ export interface MacroTargets {
   protein_g: number;
   carbs_g: number;
   fat_g: number;
+}
+
+export interface PantryCheck {
+  total: number;
+  protein: number;
+  carb: number;
+  fat: number;
+  minimum: { total: number; protein: number; carb: number; fat: number };
+}
+
+export interface BillingStatus {
+  enabled: boolean;
+  // Pode usar o app: pagamento desligado, assinatura em dia ou admin.
+  active: boolean;
+  // A renovação falhou: bloqueado até pagar, sem abrir outra assinatura.
+  payment_pending: boolean;
+  is_admin: boolean;
+  can_manage: boolean;
+  status: string | null;
+  billing_cycle: "mensal" | "anual" | null;
+  current_period_end: string | null;
+  cancel_at_period_end: boolean;
 }
 
 export interface Profile {
@@ -160,7 +183,6 @@ export interface Profile {
   // nova E pra conta antiga que nunca completou. O app deve levar pro passo
   // de despensa do onboarding até completar.
   pantry_complete: boolean;
-  plan: Plan;
   billing_cycle: "mensal" | "anual";
   country: string;
   sex: "m" | "f" | null;
@@ -172,13 +194,13 @@ export interface Profile {
   // Objetivo escolhido na calculadora; null = nunca escolhido (ver backend profile.py).
   objective: Objective | null;
   target_calories: number | null;
-  // "percent" (padrão, único do Basic) ou "per_kg" (Pro): só muda como as
+  // "percent" (padrão) ou "per_kg": só muda como as
   // metas aparecem/são editadas. A dieta gerada pelo Nootr usa g/kg sempre.
   macro_mode: "percent" | "per_kg";
   protein_pct: number;
   carbs_pct: number;
   fat_pct: number;
-  // Ajuste manual do modo per_kg (Pro), null = usa o meio da faixa de
+  // Ajuste manual do modo per_kg, null = usa o meio da faixa de
   // referência (ver macro_targets_g.protein_g_per_kg/fat_g_per_kg pro valor
   // efetivamente aplicado, seja o ajustado ou o padrão).
   protein_g_per_kg: number | null;
@@ -217,6 +239,8 @@ export interface Preferences {
   // dieta por IA (services/meal_planning.py no backend).
   meal_count: number;
   meal_times: string[];
+  // Quais refeições (ex: com 5, "Lanche da manhã" ou "Ceia"). Vazio = padrão.
+  meal_names: string[];
 }
 
 export interface FoodInput {
@@ -390,7 +414,7 @@ export interface NooMessage {
   // Snapshot do dia no momento do ajuste (null quando a mensagem não mudou
   // nada, ex: uma pergunta).
   changes: NooDayView | null;
-  // Data URL do áudio, só nas mensagens que a pessoa mandou falando (Pro).
+  // Data URL do áudio, só nas mensagens que a pessoa mandou falando.
   // Some junto com a conversa no fim do dia.
   audio?: string | null;
   created_at: string;
@@ -401,7 +425,6 @@ export interface NooConversation {
   used: number;
   limit: number;
   remaining: number;
-  plan: Plan;
   // null = ainda não perguntamos quais refeições ela já fez hoje (mostra o
   // checklist inicial); lista (mesmo vazia) = já perguntamos.
   already_eaten_ids: string[] | null;
@@ -418,4 +441,22 @@ export interface NooReply {
   // (data URL) pra ela poder reouvir e conferir.
   transcript?: string;
   audio?: string;
+}
+
+export type FeedbackKind = "sugestao" | "problema" | "elogio";
+
+export const FEEDBACK_LABELS: Record<FeedbackKind, string> = {
+  sugestao: "Sugestão",
+  problema: "Problema",
+  elogio: "Elogio",
+};
+
+/** Só o admin recebe a lista (ver /aprovar). */
+export interface Feedback {
+  id: string;
+  user_id: string;
+  user_email?: string | null;
+  kind: FeedbackKind;
+  message: string;
+  created_at: string;
 }

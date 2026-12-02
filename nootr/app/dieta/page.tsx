@@ -4,15 +4,19 @@ import { useCallback, useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { DietBuilder } from "@/components/DietBuilder";
 import { DietView } from "@/components/DietView";
-import { SkeletonCard } from "@/components/Skeleton";
-import { StreakCard } from "@/components/StreakCard";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 import { RequireAuth } from "@/components/RequireAuth";
 import { PageHeader } from "@/components/PageHeader";
+import { Icon } from "@/components/Icon";
+import { DietIcon } from "@/components/DietIcon";
 import { nootrApi } from "@/lib/api";
+import { hasDayChanges } from "@/lib/dietDiff";
 import type { Diet } from "@/lib/types";
 
 type Mode = "view" | "edit";
 type ViewTab = "today" | "original";
+
+const loader = <NootrLoader message={LOADING.dieta} />;
 
 function DietaContent({ token }: { token: string }) {
   const router = useRouter();
@@ -41,21 +45,18 @@ function DietaContent({ token }: { token: string }) {
     // Conta recém-criada (login por senha ou primeiro login com Google, que
     // cai direto aqui via redirectTo) ainda não escolheu país/plano, ver
     // app/onboarding. Não carrega a dieta nesse caso, só redireciona.
-    nootrApi
-      .getProfile(token)
-      .then((profile) => {
+    // As duas buscas saem juntas, uma não depende da outra.
+    Promise.all([nootrApi.getProfile(token), reload()])
+      .then(([profile, data]) => {
         if (!active) return;
         if (!profile.has_profile || !profile.pantry_complete) {
           router.replace("/onboarding");
           return;
         }
-        return reload().then((data) => {
-          if (!active) return;
-          // Se já tem uma dieta gerada pelo Nootr aguardando revisão, não
-          // empurra pro modo de montar manualmente, deixa a pessoa ver o
-          // aviso de espera (ela ainda pode montar manualmente se quiser).
-          if (data.needs_setup && !data.has_pending_review) setMode("edit");
-        });
+        // Se já tem uma dieta gerada pelo Nootr aguardando revisão, não
+        // empurra pro modo de montar manualmente, deixa a pessoa ver o
+        // aviso de espera (ela ainda pode montar manualmente se quiser).
+        if (data.needs_setup && !data.has_pending_review) setMode("edit");
       })
       .catch(() => {
         if (active) setError("Não foi possível carregar sua dieta agora. Tente de novo em instantes.");
@@ -69,31 +70,44 @@ function DietaContent({ token }: { token: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [reload, token]);
 
+  // A aba do dia ajustado só existe quando o dia de fato mudou. Sem mudança,
+  // fica só a original.
+  const changed = !!diet && !!originalDiet && hasDayChanges(diet.meals, originalDiet.meals);
+  const activeTab: ViewTab = changed ? tab : "original";
+  const tabs: { id: ViewTab; label: string }[] = [
+    ...(changed ? [{ id: "today" as const, label: "Dieta alterada de hoje" }] : []),
+    { id: "original", label: "Dieta original" },
+  ];
+
   function handleSaved() {
     setMode("view");
     reload().catch(() => setError("Não foi possível recarregar a dieta."));
   }
 
+  if (loading) return loader;
+
   return (
     <div>
       <PageHeader
-        icon="calendar"
+        badge={<DietIcon size={40} className="sm:h-12 sm:w-12" />}
         title="Dieta"
         subtitle={mode === "view" ? "Plano do dia, macros e refeições." : "Monte as refeições com alimentos já cadastrados, os seus próprios, ou escaneando o código de barras."}
         right={
           <>
             {mode === "view" && diet && (
-              <div className="flex shrink-0 items-center gap-4">
-                <button onClick={() => window.print()} className="btn-ghost">
-                  Baixar PDF / Imprimir
+              <div className="flex flex-wrap items-center gap-2">
+                <button type="button" onClick={() => window.print()} className="btn-secondary px-3.5 sm:px-4">
+                  <Icon name="printer" size={17} />
+                  Baixar/Imprimir Dieta
                 </button>
-                <button onClick={() => setMode("edit")} className="btn-ghost">
-                  Editar dieta →
+                <button type="button" onClick={() => setMode("edit")} className="btn-primary border border-nootr-orange px-3.5 sm:px-4">
+                  <Icon name="pencil" size={17} />
+                  Editar Dieta
                 </button>
               </div>
             )}
             {mode === "edit" && !needsSetup && (
-              <button onClick={() => setMode("view")} className="btn-ghost shrink-0">
+              <button data-leaves="" onClick={() => setMode("view")} className="btn-ghost tap shrink-0">
                 ← Voltar
               </button>
             )}
@@ -102,19 +116,13 @@ function DietaContent({ token }: { token: string }) {
       />
 
       <div className="mt-10">
-        {loading && (
-          <div className="space-y-6">
-            <SkeletonCard />
-            <SkeletonCard lines={4} />
-          </div>
-        )}
         {error && (
           <p className="rounded-xl bg-nootr-ember/40 p-4 text-sm text-nootr-orangeSoft">
             {error}
           </p>
         )}
 
-        {!loading && !diet && needsSetup && hasPendingReview && mode === "view" && (
+        {!diet && needsSetup && hasPendingReview && mode === "view" && (
           <div className="card">
             <p className="font-display text-2xl text-nootr-white">Sua dieta está a caminho</p>
             <p className="mt-2 text-sm text-nootr-muted">
@@ -124,62 +132,48 @@ function DietaContent({ token }: { token: string }) {
           </div>
         )}
 
-        {!loading && mode === "view" && diet && (
+        {mode === "view" && diet && (
           <>
-            {/* Fora da área de impressão: é reconhecimento de uso, não faz
-                parte do plano que a pessoa leva impresso. */}
-            <div className="no-print">
-              <StreakCard token={token} />
-            </div>
-
-            {/* "Original" só existe de fato quando difere do dia ajustado,
-                mas as abas ficam sempre visíveis: sumir e reaparecer
-                conforme o Noo mexe no dia seria mais confuso que mostrar
-                uma aba idêntica quando ainda não houve ajuste hoje. */}
-            <div className="no-print mb-5 flex gap-1 border-b border-nootr-line">
-              <button
-                onClick={() => setTab("today")}
-                className={`px-3.5 py-2.5 text-sm font-medium transition ${
-                  tab === "today"
-                    ? "border-b-2 border-nootr-orange text-nootr-white"
-                    : "text-nootr-faint hover:text-nootr-muted"
-                }`}
-              >
-                Dieta alterada de hoje
-              </button>
-              <button
-                onClick={() => setTab("original")}
-                className={`px-3.5 py-2.5 text-sm font-medium transition ${
-                  tab === "original"
-                    ? "border-b-2 border-nootr-orange text-nootr-white"
-                    : "text-nootr-faint hover:text-nootr-muted"
-                }`}
-              >
-                Dieta original
-              </button>
-            </div>
+            {originalDiet && (
+              <div className="no-print mb-5 flex gap-1 border-b border-nootr-line">
+                {tabs.map(({ id, label }) => (
+                  <button
+                    key={id}
+                    type="button"
+                    onClick={() => setTab(id)}
+                    aria-pressed={activeTab === id}
+                    className={`px-3.5 py-2.5 text-sm font-medium transition ${
+                      activeTab === id
+                        ? "border-b-2 border-nootr-orange text-nootr-white"
+                        : "text-nootr-faint hover:text-nootr-muted"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                ))}
+              </div>
+            )}
 
             <div id="diet-print-area">
-              {tab === "today" || !originalDiet ? (
-                <DietView diet={diet} date={date} />
-              ) : (
-                <>
-                  <p className="no-print mb-4 text-sm text-nootr-muted">
-                    O plano que você montou, sem as alterações que o Noo ou as funções manuais
-                    fizeram hoje.
-                  </p>
-                  <DietView diet={originalDiet} date={date} />
-                </>
+              {changed && activeTab === "original" && (
+                <p className="no-print mb-4 text-sm text-nootr-muted">
+                  O plano que você montou, sem as alterações que o Noo ou as funções manuais
+                  fizeram hoje.
+                </p>
               )}
+              <DietView
+                diet={activeTab === "original" && originalDiet ? originalDiet : diet}
+                date={date}
+              />
             </div>
           </>
         )}
-        {!loading && mode === "edit" && <DietBuilder token={token} onSaved={handleSaved} />}
+        {mode === "edit" && <DietBuilder token={token} onSaved={handleSaved} />}
       </div>
     </div>
   );
 }
 
 export default function DietaPage() {
-  return <RequireAuth>{(token) => <DietaContent token={token} />}</RequireAuth>;
+  return <RequireAuth fallback={loader}>{(token) => <DietaContent token={token} />}</RequireAuth>;
 }

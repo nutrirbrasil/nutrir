@@ -383,7 +383,7 @@ def parse_diet_document(text: str) -> dict:
     return {"menus": menus, "preferences": preferences, "targets": targets}
 
 
-# Geração de dieta do zero (Pro, ver POST /nootr/diets/generate), a IA monta
+# Geração de dieta do zero (ver POST /nootr/diets/generate), a IA monta
 # um dia inteiro batendo caloria/macro-alvo; sempre passa por revisão de um
 # nutricionista parceiro antes de chegar ao usuário (ver /aprovar), então não
 # precisa ser sofisticada, só coerente e segura. Reaproveita as mesmas regras
@@ -590,7 +590,7 @@ def explain_change(context: dict) -> str:
 _SUBSTITUTES_SCHEMA = {"type": "ARRAY", "items": {"type": "STRING"}}
 
 _SUBSTITUTES_PROMPT = """Uma pessoa está sem o alimento "{missing}" para uma refeição e precisa de \
-opções para substituir. Sugira de 4 a 6 alimentos comuns no Brasil que cumprem a MESMA função \
+opções para substituir. Sugira de 6 a 8 alimentos comuns no Brasil que cumprem a MESMA função \
 nutricional/culinária de "{missing}" na refeição (ex: se for um carboidrato, sugira outros \
 carboidratos; se for uma proteína, outras proteínas). NUNCA, em hipótese nenhuma, sugira algo da \
 lista de alergias, é uma restrição de segurança, não preferência. Também não sugira o que a \
@@ -604,19 +604,32 @@ Observações/condições médicas: {notes}
 Responda só com os nomes dos alimentos (um item por string), sem explicações nem numeração."""
 
 
-def suggest_substitutes(missing_food: str, preferences: dict) -> list[str]:
+def suggest_substitutes(
+    missing_food: str, preferences: dict, exclude: list[str] | None = None, role: str = "",
+) -> list[str]:
     prompt = _SUBSTITUTES_PROMPT.format(
         missing=missing_food,
         allergies=_restrictions_text(preferences),
         dislikes=", ".join(preferences.get("dislikes") or []) or "nenhuma informada",
         notes=preferences.get("notes") or "nenhuma informada",
     )
+    if role:
+        prompt += (
+            f"\n\nREGRA OBRIGATÓRIA: \"{missing_food}\" é fonte de {role}. Sugira SOMENTE alimentos cujo "
+            f"principal nutriente seja {role}. Para proteína: carnes, peixes, ovos, queijos, iogurte "
+            "proteico; NUNCA arroz, ervilha, feijão, lentilha ou pão."
+        )
+    if exclude:
+        prompt += (
+            "\n\nEstas opções já foram sugeridas e a pessoa quer outras. NÃO repita nenhuma delas nem "
+            f"variações óbvias: {', '.join(exclude)}."
+        )
     raw = _generate(prompt, _SUBSTITUTES_SCHEMA)
     try:
         items = json.loads(raw)
     except json.JSONDecodeError as exc:
         raise AIError(f"JSON inválido do Gemini: {exc}") from exc
-    return [str(x).strip() for x in items if isinstance(items, list) and str(x).strip()][:6]
+    return [str(x).strip() for x in items if isinstance(items, list) and str(x).strip()][:8]
 
 
 _WILDCARD_SCHEMA = {
@@ -927,7 +940,7 @@ calorias e os macros continuem batendo a meta. Esse é o propósito do app.
 
 Fale como um nutricionista próximo: direto, sem formalidade, sem markdown, 1 a 3 frases. Português.
 
-DIETA DE HOJE
+DIETA DE HOJE (entre colchetes, os valores já calculados; não fazem parte do nome)
 {meals_table}
 
 METAS DO DIA: {targets}
@@ -942,10 +955,12 @@ Observações/condições médicas: {notes}
 
 O QUE VOCÊ DEVOLVE
 - `reply`: sua resposta pra pessoa. Quando você mexer no dia, diga O QUE mudou e POR QUÊ, citando \
-alimento e refeição ("aumentei o arroz do jantar pra repor o carboidrato do pão"). Nunca liste \
-números de macro, a pessoa já vê na tela.
+alimento e refeição ("aumentei o arroz do jantar pra repor o carboidrato do pão"). Não liste \
+números de macro por conta própria, a pessoa já vê na tela. Se ela PERGUNTAR calorias ou macros de um \
+alimento, de uma refeição ou do dia, responda com os valores EXATOS de "DIETA DE HOJE" e "COMO O DIA \
+ESTÁ AGORA", sem estimar, sem recalcular de cabeça e sem dizer "aproximadamente".
 - `changes`: as mudanças a aplicar. Uma entrada por refeição afetada:
-  * "meal": SÓ o nome da refeição, como aparece na tabela acima e SEM o horário
+  * "meal": SÓ o nome da refeição, como aparece na tabela acima, SEM os valores e SEM o horário
 ("Café da manhã", nunca "Café da manhã (07:00)"). Ver regra 8 pra quando é uma refeição NOVA.
   * "time": só preencha quando "meal" for uma refeição NOVA (regra 8), formato "HH:MM". Nos demais \
 casos devolva string vazia.
@@ -1092,6 +1107,30 @@ mensagem que já vieram completas, até ela responder.
 """
 
 
+def _noo_values(foods: list[dict]) -> str:
+    """"852 kcal, P 68g, C 94g, G 21g", arredondado como a tela arredonda (meio pra cima)."""
+    kcal, protein, carbs, fat = (
+        int(sum(f.get(key) or 0 for f in foods) + 0.5)
+        for key in ("calories", "protein_g", "carbs_g", "fat_g")
+    )
+    return f"{kcal} kcal, P {protein}g, C {carbs}g, G {fat}g"
+
+
+def _noo_meals_table(meals: list[dict]) -> str:
+    """
+    A dieta de hoje como o Noo enxerga. Os valores já vêm calculados (total da
+    refeição e de cada alimento): sem eles a IA estima e responde um número
+    diferente do que a tela mostra.
+    """
+    lines = []
+    for m in meals:
+        foods = "; ".join(
+            f"{f['name']} ({f['quantity']}) [{_noo_values([f])}]" for f in m["foods"]
+        ) or "vazia"
+        lines.append(f"- {m['name']} ({m['time']}) [total: {_noo_values(m['foods'])}]: {foods}")
+    return "\n".join(lines) or "sem refeições cadastradas"
+
+
 def noo_chat(
     history: list[dict], meals: list[dict], targets: dict, current: dict,
     preferences: dict, already_eaten_names: list[str] | None = None,
@@ -1109,13 +1148,8 @@ def noo_chat(
     alimentos com a TACO e aplica via diet_engine.apply_changes, UNINDO o
     "already_eaten" desta resposta com o que já estava conhecido.
     """
-    meals_table = "\n".join(
-        f"- {m['name']} ({m['time']}): " + (", ".join(f"{f['name']} ({f['quantity']})" for f in m["foods"]) or "vazia")
-        for m in meals
-    ) or "sem refeições cadastradas"
-
     system = _NOO_SYSTEM.format(
-        meals_table=meals_table,
+        meals_table=_noo_meals_table(meals),
         targets=json.dumps(targets, ensure_ascii=False),
         current=json.dumps(current, ensure_ascii=False),
         already_eaten_known=", ".join(already_eaten_names or []) or "nenhuma ainda",

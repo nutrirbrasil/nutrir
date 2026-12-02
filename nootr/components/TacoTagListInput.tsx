@@ -3,6 +3,7 @@
 import { useEffect, useRef, useState } from "react";
 import { nootrApi } from "@/lib/api";
 import type { TacoFoodResult } from "@/lib/types";
+import { Icon } from "@/components/Icon";
 
 interface SelectedFood {
   full_name: string;
@@ -19,10 +20,16 @@ export function TacoTagListInput({
   hint,
   value,
   onChange,
+  bare,
+  hideLabel,
 }: {
   token: string;
   label: string;
-  hint: string;
+  hint?: string;
+  /** Mantém o nome só para leitores de tela, sem mostrar o título. */
+  hideLabel?: boolean;
+  /** Sem título e explicação próprios, quando quem usa já mostra os dois. */
+  bare?: boolean;
   value: string[];
   onChange: (v: string[]) => void;
 }) {
@@ -121,14 +128,26 @@ export function TacoTagListInput({
 
   return (
     <div ref={boxRef} className="relative">
-      <label className="label-caps">{label}</label>
-      <p className="mb-1.5 text-xs text-nootr-faint">{hint}</p>
-      <input
-        className="input-field"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Buscar alimento (pode demorar alguns segundos)"
-      />
+      {!bare && (
+        <>
+          <label className={hideLabel ? "sr-only" : "label-caps"}>{label}</label>
+          {hint && <p className="mb-2.5 text-sm text-nootr-muted">{hint}</p>}
+        </>
+      )}
+      <div className="relative">
+        <Icon
+          name="search"
+          size={16}
+          className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-nootr-faint"
+        />
+        <input
+          className="input-field pl-10"
+          aria-label={label}
+          value={query}
+          onChange={(e) => setQuery(e.target.value)}
+          placeholder="Buscar alimento (pode demorar alguns segundos)"
+        />
+      </div>
       {open && (
         <div className="absolute z-10 mt-1 max-h-64 w-full overflow-y-auto rounded-xl bg-nootr-coal shadow-[0_20px_50px_-12px_rgba(0,0,0,0.8)]">
           {searching && <p className="px-3 py-2 text-xs text-nootr-faint">Buscando…</p>}
@@ -151,17 +170,17 @@ export function TacoTagListInput({
         <p className="mt-2 text-xs text-nootr-faint">Carregando itens salvos…</p>
       )}
       {selected.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
+        <div className="mt-3 flex flex-wrap gap-2">
           {selected.map((item, i) => (
             <span
               key={`${item.full_name}-${i}`}
-              className="flex items-center gap-1.5 rounded-full bg-nootr-black px-3 py-1 text-xs text-nootr-white"
+              className="flex items-center gap-1.5 rounded-full border border-nootr-line bg-nootr-black py-1.5 pl-3.5 pr-2 text-xs text-nootr-white"
             >
               {item.display_name}
               <button
                 type="button"
                 onClick={() => removeItem(i)}
-                className="text-nootr-faint hover:text-nootr-orangeSoft"
+                className="tap px-1 text-sm leading-none text-nootr-faint hover:text-nootr-orangeSoft"
                 aria-label={`Remover ${item.display_name}`}
               >
                 ×
@@ -169,6 +188,9 @@ export function TacoTagListInput({
             </span>
           ))}
         </div>
+      )}
+      {bare && !resolving && value.length === 0 && (
+        <p className="mt-3 text-xs text-nootr-faint">Nenhum alimento adicionado ainda.</p>
       )}
     </div>
   );

@@ -7,6 +7,9 @@ import { Pricing } from "@/components/home/Pricing";
 import { Faq } from "@/components/home/Faq";
 import { FinalCta } from "@/components/home/FinalCta";
 import { FullBleed } from "@/components/home/FullBleed";
+import { pageMetadata } from "@/lib/seo";
+
+export const metadata = pageMetadata("/");
 
 /* Home no estilo produto em movimento: herói com o Noo digitando, faixas de
    situações, vitrine que troca ao rolar, números que contam, preços e FAQ.

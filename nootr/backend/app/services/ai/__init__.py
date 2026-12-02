@@ -82,13 +82,16 @@ def explain_change(context: dict) -> str:
         return ""
 
 
-def suggest_substitutes(missing_food: str, preferences: dict | None = None) -> list[str]:
+def suggest_substitutes(
+    missing_food: str, preferences: dict | None = None, exclude: list[str] | None = None,
+    role: str = "",
+) -> list[str]:
     """
     "Buscar outros alimentos" em Estou em falta: quando nada na despensa bate
     o perfil do alimento que falta, pergunta pra IA o que pode substituí-lo
     (mesma função nutricional), respeitando alergias/preferências.
     """
-    return _provider().suggest_substitutes(missing_food, preferences or {})
+    return _provider().suggest_substitutes(missing_food, preferences or {}, exclude or [], role)
 
 
 def suggest_wildcard(
@@ -163,8 +166,8 @@ def noo_chat(
 
 def transcribe_audio(audio: bytes, mime_type: str) -> str:
     """
-    Transcreve um áudio do Noo (recurso do Pro, ver
-    plan_limits.NOO_AUDIO_PLANS). O texto resultante segue exatamente o mesmo
+    Transcreve um áudio do Noo (ver
+    routes/nootr/noo.py). O texto resultante segue exatamente o mesmo
     caminho de uma mensagem digitada, o áudio não é guardado em lugar nenhum.
     """
     return _provider().transcribe_audio(audio, mime_type)

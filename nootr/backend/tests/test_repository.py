@@ -46,3 +46,53 @@ def test_day_rolls_over_at_the_configured_hour():
 def test_day_is_unaffected_well_after_the_rollover_hour():
     afternoon = datetime(2026, 7, 28, 15, 0, tzinfo=repository._TZ)
     assert repository._app_date(afternoon) == date(2026, 7, 28)
+
+
+def _diet():
+    return {
+        "id": "diet-2", "name": "Nova", "daily_calories": 2000, "daily_protein_g": 150,
+        "daily_carbs_g": 200, "daily_fat_g": 60,
+        "meals": [{"id": "meal-1", "name": "Ceia", "foods": []}, {"id": "meal-2", "name": "Almoço", "foods": []}],
+    }
+
+
+def test_editar_a_dieta_do_dia_nao_apaga_o_plano(monkeypatch):
+    # Apagar a linha zerava o contador do Noo e levava junto o histórico de
+    # substituições (cascata). Agora só solta o vínculo com a dieta.
+    patches = []
+    monkeypatch.setattr(repository, "get_day_plan", lambda user, d=None: {"id": "dp-1", "diet_id": "diet-1"})
+    monkeypatch.setattr(
+        supabase_client, "update",
+        lambda table, token, params, patch: patches.append(patch) or patch,
+    )
+    monkeypatch.setattr(supabase_client, "delete", lambda *a: (_ for _ in ()).throw(AssertionError("não apaga")))
+    repository.mark_day_plan_stale(_user(), "2026-07-27")
+    assert patches == [{"diet_id": None, "previous_meals": None}]
+
+
+def test_plano_velho_copia_a_dieta_nova_e_mantem_os_contadores(monkeypatch):
+    stale = {
+        "id": "dp-1", "diet_id": None, "noo_messages_used": 7, "noo_reset_count": 2,
+        "noo_already_eaten": ["meal-1"],
+        "meals": [{"id": "meal-1", "name": "Almoço", "foods": []}],
+    }
+    seen = {}
+    monkeypatch.setattr(repository, "get_day_plan", lambda user, d=None: stale)
+    monkeypatch.setattr(repository, "diet_for_today", lambda user: _diet())
+    monkeypatch.setattr(
+        supabase_client, "update",
+        lambda table, token, params, patch: seen.update(patch) or {**stale, **patch},
+    )
+    plan = repository.get_or_create_day_plan(_user(), "2026-07-27")
+    assert plan["diet_id"] == "diet-2"
+    assert plan["noo_messages_used"] == 7
+    assert "noo_messages_used" not in seen and "noo_reset_count" not in seen
+    # O almoço continua marcado como comido, agora no id novo dele.
+    assert seen["noo_already_eaten"] == ["meal-2"]
+
+
+def test_plano_em_dia_nao_e_recopiado(monkeypatch):
+    fresh = {"id": "dp-1", "diet_id": "diet-1"}
+    monkeypatch.setattr(repository, "get_day_plan", lambda user, d=None: fresh)
+    monkeypatch.setattr(repository, "diet_for_today", lambda user: (_ for _ in ()).throw(AssertionError()))
+    assert repository.get_or_create_day_plan(_user(), "2026-07-27") is fresh

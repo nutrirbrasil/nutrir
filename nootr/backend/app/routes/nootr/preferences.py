@@ -6,11 +6,13 @@ alergias/restrições, alimentos que não gosta, que gosta, e a "despensa",
 o que a pessoa costuma ter em casa (usado no "Estou em falta" e nas
 substituições sugeridas pela IA, para não propor algo fora da realidade dela).
 """
+from typing import Annotated
+
 from fastapi import APIRouter, HTTPException
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, field_validator
 
 from backend.app.auth import CurrentUser, CurrentUserDep
-from backend.app.services import food_matcher, repository
+from backend.app.services import food_matcher, meal_planning, repository
 
 router = APIRouter(prefix="/nootr/preferences", tags=["Nootr - Preferências"])
 
@@ -37,6 +39,8 @@ _DEFAULT = {
     # mínimo 4 refeições na geração, mesmo se a pessoa disser menos aqui.
     "meal_count": 4,
     "meal_times": [],
+    # Quais refeições (ex: com 5, "Lanche da manhã" ou "Ceia"). Vazio = padrão.
+    "meal_names": [],
 }
 _MAX_ITEMS = 60
 
@@ -49,6 +53,31 @@ class PreferencesUpdate(BaseModel):
     notes: str | None = Field(default=None, max_length=2000)
     meal_count: int | None = Field(default=None, ge=1, le=8)
     meal_times: list[str] | None = Field(default=None, max_length=8)
+    meal_names: list[str] | None = Field(default=None, max_length=8)
+
+    @field_validator("meal_names")
+    @classmethod
+    def _known_meal_names(cls, names: list[str] | None) -> list[str] | None:
+        # Os nomes entram nos pedidos de IA: só os da lista, sem repetir.
+        if names is not None and (
+            len(set(names)) != len(names) or any(n not in meal_planning.DEFAULT_MEAL_TIMES for n in names)
+        ):
+            raise ValueError("refeição desconhecida")
+        return names
+
+
+class PantryCheckBody(BaseModel):
+    pantry: list[Annotated[str, Field(max_length=200)]] = Field(max_length=_MAX_ITEMS)
+
+
+@router.post("/pantry-check")
+def check_pantry(body: PantryCheckBody, user: CurrentUser = CurrentUserDep):
+    """Quanto da despensa já cumpre o mínimo, pra tela mostrar o que falta
+    enquanto a pessoa escolhe (mesma conta do salvar, ver food_matcher.pantry_counts)."""
+    return {
+        **food_matcher.pantry_counts(body.pantry),
+        "minimum": {"total": food_matcher.PANTRY_MIN_TOTAL, **food_matcher.PANTRY_MIN_BY_MACRO},
+    }
 
 
 @router.get("")

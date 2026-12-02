@@ -101,7 +101,7 @@ function Journey() {
           <li key={i} className="relative flex gap-4 md:flex-col md:items-center md:gap-4 md:text-center">
             <span
               className={`relative z-10 flex h-12 w-12 shrink-0 items-center justify-center rounded-full border transition-colors duration-500 motion-reduce:transition-none ${
-                seen ? "border-nootr-orange bg-nootr-ember text-nootr-orangeSoft" : "border-nootr-line bg-nootr-coal text-nootr-faint"
+                seen ? "border-nootr-orange bg-nootr-orange text-nootr-white" : "border-nootr-line bg-nootr-coal text-nootr-faint"
               }`}
               style={{ transitionDelay: seen ? `${i * step}ms` : "0ms" }}
             >
@@ -212,7 +212,7 @@ function Tile({ tile, i }: { tile: (typeof TILES)[number]; i: number }) {
           prefix={tile.prefix ?? ""}
           suffix={tile.suffix}
         />
-        {/* O "+1" é o Noo, por isso a cor de marca dele (mesma dos itens do Noo nos planos). */}
+        {/* O "+1" é o Noo, por isso a cor de marca dele (laranja). */}
         {tile.accent && <span className="text-nootr-orange">{tile.accent}</span>}
       </p>
       <p className="mt-2 text-sm font-semibold text-nootr-white">{tile.label}</p>
