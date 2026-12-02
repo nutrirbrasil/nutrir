@@ -44,6 +44,21 @@ const GROUP_WEEKDAYS: Record<DeliveryScheduleGroup, Set<number>> = {
   navegantes: new Set([0]), // só domingo
 };
 
+/** Períodos sem entrega (folga). Datas inclusivas em AAAA-MM-DD; a retirada não é afetada. */
+export const DELIVERY_BLOCKED_RANGES: { from: string; to: string }[] = [{ from: "2026-12-05", to: "2026-12-14" }];
+
+function isDeliveryBlocked(day: Date): boolean {
+  const iso = toISODate(day);
+  return DELIVERY_BLOCKED_RANGES.some((range) => iso >= range.from && iso <= range.to);
+}
+
+/** Aviso do período sem entrega mais próximo que ainda não passou, ou null. */
+export function getUpcomingDeliveryBlock(now: Date = new Date()): { from: Date; to: Date } | null {
+  const today = toISODate(now);
+  const range = DELIVERY_BLOCKED_RANGES.filter((r) => r.to >= today).sort((a, b) => a.from.localeCompare(b.from))[0];
+  return range ? { from: parseISODate(range.from), to: parseISODate(range.to) } : null;
+}
+
 export interface DeliverySelection {
   date: string;
 }
@@ -66,6 +81,7 @@ export function isDeliveryDayEligible(
   extraDays = 0
 ): boolean {
   if (!isDeliveryWeekday(group, day)) return false;
+  if (isDeliveryBlocked(day)) return false;
   const window = getDeliveryWindow(group, day.getDay());
 
   if (allowToday && isSameCalendarDay(day, now)) {
