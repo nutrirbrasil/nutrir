@@ -10,7 +10,12 @@ import {
   PICKUP_SLOTS,
   type PickupSelection,
   type PickupSlotId,
+  getUpcomingClosure,
 } from "@/lib/pickup-schedule";
+
+function formatShortDate(d: Date): string {
+  return `${String(d.getDate()).padStart(2, "0")}/${String(d.getMonth() + 1).padStart(2, "0")}`;
+}
 
 interface Props {
   title?: string;
@@ -34,6 +39,7 @@ export function PickupScheduler({
   todayUnavailable = false,
   extraDays = 0,
 }: Props) {
+  const block = getUpcomingClosure(now);
   const showDisabledToday = todayUnavailable && !allowToday;
 
   const todayCells = showDisabledToday ? 1 : 0;
@@ -81,6 +87,11 @@ export function PickupScheduler({
 
       <div>
         <p className="text-sm font-medium text-nutrir-ink">Selecione a data da retirada</p>
+        {block && (
+          <p className="mt-1 text-xs text-nutrir-burgundy dark:text-nutrir-nude">
+            Sem entregas e retiradas de {formatShortDate(block.from)} a {formatShortDate(block.to)}.
+          </p>
+        )}
 
         <div className="mt-3 grid grid-cols-5 gap-2 md:grid-cols-6">
           {showDisabledToday && (

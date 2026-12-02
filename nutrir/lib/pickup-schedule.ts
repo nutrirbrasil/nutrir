@@ -68,6 +68,21 @@ export function getEarliestSlotStart(now: Date, extraDays = 0): Date {
   return getSlotDateTime(day, "morning");
 }
 
+/** Períodos de folga: sem entrega e sem retirada. Datas inclusivas em AAAA-MM-DD. */
+export const CLOSED_RANGES: { from: string; to: string }[] = [{ from: "2026-12-05", to: "2026-12-14" }];
+
+export function isClosedDay(day: Date): boolean {
+  const iso = toISODate(day);
+  return CLOSED_RANGES.some((range) => iso >= range.from && iso <= range.to);
+}
+
+/** Período de folga mais próximo que ainda não passou, ou null. */
+export function getUpcomingClosure(now: Date = new Date()): { from: Date; to: Date } | null {
+  const today = toISODate(now);
+  const range = CLOSED_RANGES.filter((r) => r.to >= today).sort((a, b) => a.from.localeCompare(b.from))[0];
+  return range ? { from: parseISODate(range.from), to: parseISODate(range.to) } : null;
+}
+
 export function isWeekday(day: Date): boolean {
   return WEEKDAYS.has(day.getDay());
 }
@@ -101,7 +116,7 @@ export function getAvailableSlotsForDay(
   allowToday = false,
   extraDays = 0
 ): PickupSlotId[] {
-  if (!isWeekday(day)) return [];
+  if (!isWeekday(day) || isClosedDay(day)) return [];
 
   if (isSameCalendarDay(day, now)) {
     // Combos grandes (extraDays > 0) nunca podem sair hoje, mesmo com estoque liberado.

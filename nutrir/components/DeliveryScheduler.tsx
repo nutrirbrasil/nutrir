@@ -5,11 +5,10 @@ import {
   formatDeliverySummary,
   getDeliveryWindow,
   getNextAvailableDeliveryDates,
-  getUpcomingDeliveryBlock,
   toISODate,
   type DeliverySelection,
 } from "@/lib/delivery-schedule";
-import { formatPickupDayLabel, parseISODate } from "@/lib/pickup-schedule";
+import { formatPickupDayLabel, getUpcomingClosure, parseISODate } from "@/lib/pickup-schedule";
 import { getDeliveryBairroOption, getDeliveryScheduleGroup } from "@/lib/delivery-fees";
 
 function formatShortDate(d: Date): string {
@@ -41,7 +40,7 @@ export function DeliveryScheduler({
   const option = getDeliveryBairroOption(bairroId);
   const group = option ? getDeliveryScheduleGroup(option.municipio) : null;
 
-  const block = getUpcomingDeliveryBlock(now);
+  const block = getUpcomingClosure(now);
   const showDisabledToday = todayUnavailable && !allowToday;
 
   const todayCells = showDisabledToday ? 1 : 0;
@@ -70,7 +69,7 @@ export function DeliveryScheduler({
         <p className="text-sm font-medium text-nutrir-ink">Selecione a data da entrega</p>
         {block && (
           <p className="mt-1 text-xs text-nutrir-burgundy dark:text-nutrir-nude">
-            Sem entregas de {formatShortDate(block.from)} a {formatShortDate(block.to)}. A retirada segue normal.
+            Sem entregas e retiradas de {formatShortDate(block.from)} a {formatShortDate(block.to)}.
           </p>
         )}
 
