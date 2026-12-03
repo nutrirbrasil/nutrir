@@ -1,0 +1,176 @@
+"""Tolerância de 2g de proteína e gordura no total do dia (diet_engine.tighten_macros
+e as redes de reforço de day_topup)."""
+import pytest
+
+from backend.app.data.taco import load_taco_foods
+from backend.app.services import ai, day_topup, diet_engine, repository
+from backend.app.services.nutrition import scale_food
+
+_TACO = {f.id: f for f in load_taco_foods()}
+
+
+def _food(taco_id: int, grams: float) -> dict:
+    return scale_food(_TACO[taco_id], grams)
+
+
+def _meals(with_fat_food: bool = True) -> list[dict]:
+    almoco = [_food(3, 150), _food(410, 150)]
+    jantar = [_food(3, 150), _food(410, 150)]
+    if with_fat_food:
+        almoco.append(_food(588, 20))
+        jantar.append(_food(163, 80))
+    return [
+        {"id": "m1", "name": "Café da manhã", "time": "07:00", "foods": [_food(53, 50), _food(488, 100)]},
+        {"id": "m2", "name": "Almoço", "time": "12:00", "foods": almoco},
+        {"id": "m3", "name": "Jantar", "time": "20:00", "foods": jantar},
+    ]
+
+
+def _result(meals: list[dict], d_cal: float = 0.0, d_prot: float = 0.0, d_fat: float = 0.0) -> dict:
+    """Dia cujas metas ficam d_* ACIMA (positivo) ou abaixo do que ele tem."""
+    day = diet_engine.day_macros(meals)
+    # metas em valores exatos (não os arredondados do day_macros)
+    totals = {k: sum(f[k] for m in meals for f in m["foods"]) for k in ("calories", "protein_g", "fat_g")}
+    targets = {
+        "calories": totals["calories"] + d_cal, "protein_g": totals["protein_g"] + d_prot,
+        "fat_g": totals["fat_g"] + d_fat, "carbs_g": day["carbs_g"],
+    }
+    return {
+        "targets": targets, "adjusted_meals": meals, "adjustable_meal_ids": ["m1", "m2", "m3"],
+        "can_top_up": True, "macros_after": day,
+        "remaining_calories": round(d_cal), "remaining_protein_g": round(d_prot), "remaining_fat_g": round(d_fat),
+    }
+
+
+def _gaps(result: dict) -> tuple[float, float, float]:
+    meals = result["adjusted_meals"]
+    tgt = result["targets"]
+    return tuple(
+        tgt[k] - sum(f[k] for m in meals for f in m["foods"]) for k in ("calories", "protein_g", "fat_g")
+    )
+
+
+def test_fat_shortfall_is_closed_to_within_two_grams():
+    # Caso real: meta de 76g de gordura, dia fechando em 68g.
+    result = _result(_meals(), d_cal=72.0, d_fat=8.0)
+    assert diet_engine.tighten_macros(result) is True
+    cal, prot, fat = _gaps(result)
+    assert abs(fat) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(prot) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(cal) <= diet_engine.calorie_tolerance(result["targets"]["calories"])
+    assert result["remaining_fat_g"] == round(fat)
+
+
+def test_protein_excess_is_trimmed_to_within_two_grams():
+    result = _result(_meals(), d_cal=-24.0, d_prot=-6.0)
+    assert diet_engine.tighten_macros(result) is True
+    cal, prot, fat = _gaps(result)
+    assert abs(prot) <= diet_engine.MACRO_TOLERANCE_G
+
+
+def test_fat_excess_is_trimmed_to_within_two_grams():
+    result = _result(_meals(), d_cal=-45.0, d_fat=-5.0)
+    assert diet_engine.tighten_macros(result) is True
+    assert abs(_gaps(result)[2]) <= diet_engine.MACRO_TOLERANCE_G
+
+
+def test_inside_tolerance_changes_nothing():
+    result = _result(_meals(), d_fat=1.5, d_prot=-1.5)
+    before = result["adjusted_meals"]
+    assert diet_engine.tighten_macros(result) is False
+    assert result["adjusted_meals"] is before
+
+
+def test_unreachable_gap_gets_closer_without_getting_worse():
+    # 40g de gordura a mais do que qualquer porção comporta: aproxima o que dá
+    # e nunca piora (o resto fica pro alimento novo do day_topup).
+    result = _result(_meals(with_fat_food=False), d_cal=360.0, d_fat=40.0)
+    before = abs(_gaps(result)[2])
+    diet_engine.tighten_macros(result)
+    assert abs(_gaps(result)[2]) <= before
+
+
+def test_scaling_respects_the_portion_ceiling():
+    # Faltam 40g de gordura: o abacate/castanha só crescem até _MAX_FACTOR.
+    meals = _meals()
+    original = {f["name"]: f["grams"] for m in meals for f in m["foods"]}
+    result = _result(meals, d_cal=360.0, d_fat=40.0)
+    diet_engine.tighten_macros(result)
+    for m in result["adjusted_meals"]:
+        for f in m["foods"]:
+            assert f["grams"] <= original[f["name"]] * diet_engine._MAX_FACTOR + 1
+
+
+@pytest.fixture
+def no_prefs(monkeypatch):
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {})
+    monkeypatch.setattr(repository, "get_profile", lambda user: {})
+
+
+def test_fat_fallback_adds_a_fat_food_when_nothing_can_scale(no_prefs):
+    result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
+    day_topup._try_fat_fallback(result, user=None, original_meals=None)
+    assert result["topup_applied"]
+    assert result["remaining_fat_g"] < 8
+
+
+def test_fat_fallback_respects_allergies(no_prefs, monkeypatch):
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": ["azeite", "castanha", "abacate"]})
+    result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
+    day_topup._try_fat_fallback(result, user=None, original_meals=None)
+    assert "topup_applied" not in result
+
+
+def test_full_chain_without_ai_closes_a_fat_gap(no_prefs, monkeypatch):
+    monkeypatch.setattr(ai, "suggest_day_topup", lambda *a, **k: None)
+    result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
+    day_topup.try_day_topup(result, user=None, original_meals=None)
+    cal, prot, fat = _gaps(result)
+    assert abs(fat) <= diet_engine.MACRO_TOLERANCE_G
+
+
+def _original_with_floor_at_current(meals: list[dict]) -> list[dict]:
+    """Porção original tal que a atual JÁ está no piso (0,3x): nada encolhe mais."""
+    return [
+        {**m, "foods": [{**f, "grams": f["grams"] / diet_engine._MIN_FACTOR} for f in m["foods"]]}
+        for m in meals
+    ]
+
+
+def test_removes_one_food_as_last_resort_when_every_portion_is_at_the_floor():
+    meals = _meals()
+    # 8g de gordura acima da meta e nenhuma porção pode encolher mais
+    result = _result(meals, d_cal=-72.0, d_fat=-8.0)
+    assert diet_engine.tighten_macros(result, _original_with_floor_at_current(meals)) is True
+    assert len(result["removed_for_macros"]) == 1
+    assert abs(_gaps(result)[2]) <= diet_engine.MACRO_TOLERANCE_G
+    kept = sum(len(m["foods"]) for m in result["adjusted_meals"])
+    assert kept == sum(len(m["foods"]) for m in meals) - 1
+
+
+def test_never_removes_the_only_food_of_a_meal():
+    meals = [{"id": "m1", "name": "Jantar", "time": "20:00", "foods": [_food(163, 80)]}]
+    result = _result(meals, d_cal=-100.0, d_fat=-10.0)
+    result["adjustable_meal_ids"] = ["m1"]
+    diet_engine.tighten_macros(result, _original_with_floor_at_current(meals))
+    assert "removed_for_macros" not in result
+    assert len(result["adjusted_meals"][0]["foods"]) == 1
+
+
+def test_calorie_tolerance_is_ten_kcal_regardless_of_the_target():
+    assert diet_engine.calorie_tolerance(1500) == 10
+    assert diet_engine.calorie_tolerance(2608) == 10
+
+
+def test_never_removes_a_food_the_person_added_today():
+    # O abacate que ela disse que comeu hoje não está na dieta original. A meta
+    # só fecharia tirando ele inteiro, mas o ajuste de macros pode no máximo
+    # encolher o que ela registrou, nunca apagar.
+    floor = _original_with_floor_at_current(_meals(with_fat_food=False))
+    meals = _meals(with_fat_food=False)
+    abacate = _food(163, 200)
+    meals[2]["foods"].append(abacate)
+    result = _result(meals, d_cal=-abacate["calories"], d_fat=-abacate["fat_g"])
+    diet_engine.tighten_macros(result, floor)
+    assert all(r["food"] != abacate["name"] for r in result.get("removed_for_macros", []))
+    assert any(f["name"] == abacate["name"] for m in result["adjusted_meals"] for f in m["foods"])

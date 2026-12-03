@@ -1,78 +1,51 @@
 # Deploy do Nootr
 
-> **Ainda não implantado.** Este runbook prepara o deploy; aplicá-lo na VPS é um
-> passo manual e de maior risco (a VPS `zeedo`/Hetzner é compartilhada com
-> nutrir, pauli e um projeto de trading, ver `../../CLAUDE.md`). Nada aqui roda
-> sozinho.
+VPS compartilhada com nutrir, pauli e o projeto zeedo (ver `../../CLAUDE.md`).
 
-## Arquitetura em produção
+## Arquitetura
 
-Diferente de nutrir/pauli (só Next), o Nootr tem **dois processos**:
+| Processo  | O que é           | Porta (127.0.0.1) | Endereços públicos             |
+|-----------|-------------------|-------------------|--------------------------------|
+| nootr-web | Next.js           | 3003              | nootr.com.br, app.nootr.com.br |
+| nootr-api | FastAPI (uvicorn) | 8010              | api.nootr.com.br               |
 
-| Processo   | O que é            | Porta (127.0.0.1) | Host público                          |
-|------------|--------------------|-------------------|----------------------------------------|
-| nootr-web  | Next.js (start)    | 3003              | nootr.nutrirpicarras.com.br            |
-| nootr-api  | FastAPI (uvicorn)  | 8010              | nootr-api.nutrirpicarras.com.br        |
+Os dois estão no `ecosystem.config.js` da raiz. O navegador chama a API direto, por
+isso ela tem endereço público e o CORS precisa liberar o app.
 
-O frontend é **client-side**: o navegador chama a API diretamente. Logo a API
-precisa de host público próprio (não basta o Next fazer proxy interno) e o CORS
-do backend precisa liberar o domínio do frontend.
+DNS e certificado na Cloudflare (SSL **Full (strict)**, certificado de origem em
+`/etc/ssl/cloudflare/nootr.{pem,key}`), nginx em `nginx-nootr.conf`.
 
-Auth e dados ficam no **Supabase** (projeto `wdzzipprerboclayrcvw`, "nootr"),
-separado do projeto do Nutrir. RLS por usuário protege tudo; o backend usa só a
-anon key + o token do usuário.
+## Variáveis em produção
 
-## Passos
+`nootr/.env.local` (vão para o navegador, exigem novo `npm run build` ao mudar):
 
-1. **Código na VPS**: `git pull` em `/home/zeedo/nutricao`.
+```
+NEXT_PUBLIC_SITE_URL=https://nootr.com.br
+NEXT_PUBLIC_APP_URL=https://app.nootr.com.br
+NEXT_PUBLIC_NOOTR_API_URL=https://api.nootr.com.br
+NEXT_PUBLIC_SUPABASE_URL=...
+NEXT_PUBLIC_SUPABASE_ANON_KEY=...
+NEXT_PUBLIC_GA_ID=
+```
 
-2. **Frontend**:
-   ```bash
-   cd /home/zeedo/nutricao/nootr
-   npm ci
-   # .env.local de produção:
-   #   NEXT_PUBLIC_NOOTR_API_URL=https://nootr-api.nutrirpicarras.com.br
-   #   NEXT_PUBLIC_SUPABASE_URL=https://wdzzipprerboclayrcvw.supabase.co
-   #   NEXT_PUBLIC_SUPABASE_ANON_KEY=<anon key>
-   npm run build
-   ```
+`nootr/.env` (servidor, `chmod 600`): `SUPABASE_URL`, `SUPABASE_ANON_KEY`,
+`EXTRA_CORS_ORIGINS=https://app.nootr.com.br`, `GEMINI_API_KEY`, `GEMINI_MODEL`,
+`APP_URL=https://app.nootr.com.br` e as de pagamento (`STRIPE.md`).
 
-3. **Backend** (venv próprio):
-   ```bash
-   cd /home/zeedo/nutricao/nootr
-   python3 -m venv .venv
-   ./.venv/bin/pip install -r backend/requirements.txt
-   # .env de produção (nootr/.env):
-   #   SUPABASE_URL=https://wdzzipprerboclayrcvw.supabase.co
-   #   SUPABASE_ANON_KEY=<anon key>
-   #   EXTRA_CORS_ORIGINS=https://nootr.nutrirpicarras.com.br
-   ```
+## Atualizar
 
-4. **pm2**: adicionar os blocos de `ecosystem.nootr.config.js` ao
-   `ecosystem.config.js` da raiz (junto de nutrir-web/pauli-web) e:
-   ```bash
-   cd /home/zeedo/nutricao
-   pm2 restart ecosystem.config.js --only nootr-web,nootr-api
-   pm2 save
-   ```
+```bash
+cd ~/nutricao && git pull --ff-only
+cd nootr && npm ci && npm run build
+./.venv/bin/pip install -r backend/requirements.txt
+cd ~/nutricao && pm2 restart ecosystem.config.js --only nootr-web,nootr-api
+```
 
-5. **nginx**: copiar `nginx-nootr.conf` para `/etc/nginx/sites-available/nootr`,
-   ajustar domínios, habilitar e recarregar:
-   ```bash
-   sudo ln -s /etc/nginx/sites-available/nootr /etc/nginx/sites-enabled/nootr
-   sudo nginx -t && sudo systemctl reload nginx
-   sudo certbot --nginx -d nootr.nutrirpicarras.com.br -d nootr-api.nutrirpicarras.com.br
-   ```
+Na primeira vez: `python3 -m venv .venv` antes do `pip`, e `pm2 save` no fim.
 
-6. **DNS**: apontar os dois subdomínios (via Cloudflare) para o IP da VPS.
+## Checagens
 
-7. **Supabase Auth**: em produção, ativar confirmação de e-mail com SMTP real,
-   ou manter desativada conscientemente. Adicionar o domínio do frontend em
-   Authentication → URL Configuration (Site URL / Redirect URLs).
-
-## Checagens pós-deploy
-
-- `pm2 status` mostra nootr-web e nootr-api "online".
-- `curl -I https://nootr.nutrirpicarras.com.br` → 200.
-- `curl https://nootr-api.nutrirpicarras.com.br/health` → `{"status":"ok"}`.
-- Login no site → /dieta carrega a dieta do dia.
+- `pm2 ls`: nootr-web e nootr-api "online".
+- `curl -s https://api.nootr.com.br/health` devolve `{"status":"ok"}`.
+- `https://nootr.com.br` abre o site e `https://app.nootr.com.br` o app.
+- Supabase > Authentication > URL Configuration com `https://app.nootr.com.br/**`.

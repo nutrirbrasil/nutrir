@@ -1,4 +1,5 @@
 import { createClient } from "@supabase/supabase-js";
+import { clearRecovery, markRecovery } from "@/lib/recovery";
 
 const url = process.env.NEXT_PUBLIC_SUPABASE_URL;
 const anonKey = process.env.NEXT_PUBLIC_SUPABASE_ANON_KEY;
@@ -18,3 +19,12 @@ export const supabase = createClient(url, anonKey, {
     autoRefreshToken: true,
   },
 });
+
+// Ouvido já na criação: o aviso de "link de recuperação" sai uma vez só, logo que
+// o endereço é lido, antes de qualquer tela estar pronta para escutar.
+if (typeof window !== "undefined") {
+  supabase.auth.onAuthStateChange((event) => {
+    if (event === "PASSWORD_RECOVERY") markRecovery();
+    if (event === "SIGNED_OUT") clearRecovery();
+  });
+}

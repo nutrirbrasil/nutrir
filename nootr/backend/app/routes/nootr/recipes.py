@@ -12,7 +12,7 @@ from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, Field
 
 from backend.app.auth import CurrentUser, CurrentUserDep
-from backend.app.services import plan_limits, repository
+from backend.app.services import repository
 from backend.app.services.nutrition import resolve_food
 
 router = APIRouter(prefix="/nootr/recipes", tags=["Nootr - Receitas"])
@@ -34,6 +34,16 @@ class RecipeIn(BaseModel):
     ingredients: list[IngredientIn] = Field(min_length=1, max_length=20)
 
 
+def _resolve_ingredients(body: RecipeIn) -> list[dict]:
+    ingredients = []
+    for item in body.ingredients:
+        resolved = resolve_food(item)
+        if resolved is None:
+            raise HTTPException(status_code=400, detail=f"Alimento TACO {item.taco_id} não existe")
+        ingredients.append(resolved)
+    return ingredients
+
+
 @router.get("")
 def list_recipes(user: CurrentUser = CurrentUserDep):
     return {"results": repository.list_recipes(user)}
@@ -47,24 +57,16 @@ def list_global_recipes(user: CurrentUser = CurrentUserDep):
 
 @router.post("")
 def create_recipe(body: RecipeIn, user: CurrentUser = CurrentUserDep):
-    # Basic: no máximo N receitas salvas (Pro é ilimitado).
-    if not plan_limits.is_pro(repository.get_profile(user)):
-        if repository.count_recipes(user) >= plan_limits.BASIC_MAX_RECIPES:
-            raise HTTPException(
-                status_code=403,
-                detail=(
-                    f"O plano Basic permite até {plan_limits.BASIC_MAX_RECIPES} receitas. "
-                    "Apague uma ou migre para o Pro para ter receitas ilimitadas."
-                ),
-            )
+    return repository.insert_recipe(user, body.name.strip(), _resolve_ingredients(body))
 
-    ingredients = []
-    for item in body.ingredients:
-        resolved = resolve_food(item)
-        if resolved is None:
-            raise HTTPException(status_code=400, detail=f"Alimento TACO {item.taco_id} não existe")
-        ingredients.append(resolved)
-    return repository.insert_recipe(user, body.name.strip(), ingredients)
+
+@router.put("/{recipe_id}")
+def update_recipe(recipe_id: str, body: RecipeIn, user: CurrentUser = CurrentUserDep):
+    """Edita uma receita própria."""
+    updated = repository.update_recipe(user, recipe_id, body.name.strip(), _resolve_ingredients(body))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Receita não encontrada")
+    return updated
 
 
 @router.delete("/{recipe_id}")

@@ -1,12 +1,21 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useState } from "react";
 import Link from "next/link";
 import { RequireAuth } from "@/components/RequireAuth";
-import { TagListInput } from "@/components/TagListInput";
+import { AllergyPicker } from "@/components/AllergyPicker";
+import { TacoTagListInput } from "@/components/TacoTagListInput";
+import { PageHeader } from "@/components/PageHeader";
+import { SectionHeader } from "@/components/SectionHeader";
+import { Icon } from "@/components/Icon";
+import {
+  CalorieCalculator, CALORIE_CALCULATOR_DEFAULT, calorieCalculatorPayload, calorieCalculatorTarget,
+  type CalorieCalculatorState,
+} from "@/components/CalorieCalculator";
 import { nootrApi } from "@/lib/api";
-import { COUNTRY_OPTIONS } from "@/lib/countries";
-import type { ActivityLevel, Formula, Profile, TacoFoodResult } from "@/lib/types";
+import { CountryOptions } from "@/components/CountryOptions";
+import type { Profile } from "@/lib/types";
+import { LOADING, NootrLoader } from "@/components/Loaders";
 
 function mergeUnique(a: string[], b: string[]): string[] {
   const merged = [...a];
@@ -16,37 +25,32 @@ function mergeUnique(a: string[], b: string[]): string[] {
   return merged;
 }
 
-const ACTIVITY_OPTIONS: { id: ActivityLevel; label: string; hint: string }[] = [
-  { id: "sedentario", label: "Sedentário", hint: "pouco ou nenhum exercício" },
-  { id: "leve", label: "Leve", hint: "1–3x por semana" },
-  { id: "moderado", label: "Moderado", hint: "3–5x por semana" },
-  { id: "intenso", label: "Intenso", hint: "6–7x por semana" },
-  { id: "atleta", label: "Atleta", hint: "2x por dia" },
-];
+type Tab = "metas" | "preferencias";
 
-const OBJECTIVE_OPTIONS = [
-  { id: "weight_loss", label: "Perda de Peso", formula: "mifflin_st_jeor" as Formula },
-  { id: "muscle_gain", label: "Ganho de Massa", formula: "harris_benedict" as Formula },
+const TABS: { id: Tab; label: string }[] = [
+  { id: "metas", label: "Calorias e macros" },
+  { id: "preferencias", label: "Preferências" },
 ];
 
 function PerfilContent({ token }: { token: string }) {
+  const [tab, setTab] = useState<Tab>("metas");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
 
-  const [sex, setSex] = useState<"m" | "f" | "">("");
-  const [age, setAge] = useState("");
-  const [weight, setWeight] = useState("");
-  const [height, setHeight] = useState("");
-  const [activity, setActivity] = useState<ActivityLevel | "">("");
-  const [formula, setFormula] = useState<Formula>("manual");
-  const [objective, setObjective] = useState<"weight_loss" | "muscle_gain">("weight_loss");
-  const [manualCalories, setManualCalories] = useState("");
+  const [calState, setCalState] = useState<CalorieCalculatorState>(CALORIE_CALCULATOR_DEFAULT);
+  const [macroMode, setMacroMode] = useState<"percent" | "per_kg">("percent");
   const [proteinPct, setProteinPct] = useState(30);
   const [carbsPct, setCarbsPct] = useState(40);
   const [fatPct, setFatPct] = useState(30);
+  const [proteinGPerKg, setProteinGPerKg] = useState(1.8);
+  const [fatGPerKg, setFatGPerKg] = useState(0.85);
+
+  function patchCal(patch: Partial<CalorieCalculatorState>) {
+    setCalState((s) => ({ ...s, ...patch }));
+  }
 
   useEffect(() => {
     let active = true;
@@ -55,22 +59,24 @@ function PerfilContent({ token }: { token: string }) {
       .then((p) => {
         if (!active) return;
         setProfile(p);
-        setSex(p.sex ?? "");
-        setAge(p.age ? String(p.age) : "");
-        setWeight(p.weight_kg ? String(p.weight_kg) : "");
-        setHeight(p.height_cm ? String(p.height_cm) : "");
-        setActivity(p.activity_level ?? "");
-        setFormula(p.formula);
-        if (p.formula === "manual") {
-          setManualCalories(p.target_calories ? String(Math.round(p.target_calories)) : "");
-        } else if (p.formula === "harris_benedict") {
-          setObjective("muscle_gain");
-        } else {
-          setObjective("weight_loss");
-        }
+        setCalState({
+          formula: p.formula,
+          objective: p.objective ?? (p.formula === "harris_benedict" ? "hypertrophy" : "weight_loss"),
+          sex: p.sex ?? "",
+          age: p.age ? String(p.age) : "",
+          weight: p.weight_kg ? String(p.weight_kg) : "",
+          height: p.height_cm ? String(p.height_cm) : "",
+          activity: p.activity_level ?? "",
+          manualCalories: p.formula === "manual" && p.target_calories ? String(Math.round(p.target_calories)) : "",
+        });
+        setMacroMode(p.macro_mode ?? "percent");
         setProteinPct(p.protein_pct ?? 30);
         setCarbsPct(p.carbs_pct ?? 40);
         setFatPct(p.fat_pct ?? 30);
+        // Sem ajuste salvo, começa no meio da faixa de referência (a mesma
+        // que o Nootr usa por padrão pra montar a dieta, ver energy.py).
+        setProteinGPerKg(p.protein_g_per_kg ?? 1.8);
+        setFatGPerKg(p.fat_g_per_kg ?? 0.85);
       })
       .catch(() => active && setError("Não foi possível carregar o perfil."))
       .finally(() => active && setLoading(false));
@@ -85,32 +91,28 @@ function PerfilContent({ token }: { token: string }) {
       const updated = await nootrApi.updateProfile(token, { country });
       setProfile(updated);
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao trocar o país");
+      setError(err instanceof Error ? err.message : "Não deu para trocar o país. Tente de novo.");
     }
   }
 
   async function handleSave() {
     setError("");
     setSavedMsg("");
-    if (proteinPct + carbsPct + fatPct !== 100) {
+    if (macroMode === "percent" && proteinPct + carbsPct + fatPct !== 100) {
       setError("A distribuição de macros precisa somar 100% antes de salvar.");
       return;
     }
     setSaving(true);
     try {
-      const body: Record<string, unknown> = { formula };
-      if (sex) body.sex = sex;
-      if (age) body.age = parseInt(age, 10);
-      if (weight) body.weight_kg = parseFloat(weight.replace(",", "."));
-      if (height) body.height_cm = parseFloat(height.replace(",", "."));
-      if (activity) body.activity_level = activity;
-      if (formula === "manual" && manualCalories)
-        body.target_calories = parseFloat(manualCalories.replace(",", "."));
-      else if (formula !== "manual")
-        body.formula = objective === "weight_loss" ? "mifflin_st_jeor" : "harris_benedict";
+      const body = calorieCalculatorPayload(calState);
+      body.macro_mode = macroMode;
       body.protein_pct = proteinPct;
       body.carbs_pct = carbsPct;
       body.fat_pct = fatPct;
+      if (macroMode === "per_kg") {
+        body.protein_g_per_kg = proteinGPerKg;
+        body.fat_g_per_kg = fatGPerKg;
+      }
       const updated = await nootrApi.updateProfile(token, body);
       setProfile(updated);
       setSavedMsg(
@@ -119,372 +121,219 @@ function PerfilContent({ token }: { token: string }) {
           : "Salvo."
       );
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao salvar");
+      setError(err instanceof Error ? err.message : "Não deu para salvar. Tente de novo.");
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading) return <p className="text-sm text-nootr-muted">Carregando…</p>;
+  if (loading) return <NootrLoader message={LOADING.perfil} />;
 
-  const currentPlan = profile?.plan ?? "basic";
   const currentCountry = profile?.country ?? "BR";
 
+  // No modo g/kg os percentuais não governam nada, então não faz sentido
+  // exigir que somem 100 pra salvar.
+  const macrosOk = macroMode === "per_kg" || proteinPct + carbsPct + fatPct === 100;
+  // Alvo que sairia com o que está na tela (ainda não salvo) vs o salvo.
+  const newTarget = calorieCalculatorTarget(calState);
+  const currentTarget = profile?.target_calories ? Math.round(profile.target_calories) : null;
+
   return (
-    <div className="mx-auto max-w-3xl">
-      <div className="divider-bordo mb-4" />
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div>
-          <h1 className="font-display text-4xl text-nootr-cream">Perfil</h1>
-          <p className="mt-2 text-sm text-nootr-muted">
-            Seu plano e os dados usados para calcular suas calorias diárias.
-          </p>
+    <div className="mx-auto max-w-3xl pb-4">
+      <PageHeader
+        icon="user"
+        title="Perfil"
+        subtitle="Seu plano e os dados usados para calcular suas calorias diárias."
+        right={
+          <div className="w-40">
+            <label className="label-caps flex items-center gap-1.5" htmlFor="perfil-country">
+              <Icon name="globe" size={12} /> País
+            </label>
+            <select
+              id="perfil-country"
+              className="input-field"
+              value={currentCountry}
+              onChange={(e) => switchCountry(e.target.value)}
+            >
+              <CountryOptions />
+            </select>
+          </div>
+        }
+      />
+
+      {/* Plano */}
+      <section className="card rise-in mt-8 flex flex-wrap items-center justify-between gap-4 py-4">
+        <div className="flex items-center gap-3">
+          <span className="icon-plain">
+            <Icon name="crown" size={32} />
+          </span>
+          <div>
+            <p className="text-sm text-nootr-white">
+              Plano{" "}
+              <span className="font-semibold text-nootr-orangeSoft">
+                {profile?.billing_cycle === "anual" ? "anual" : "mensal"}
+              </span>
+            </p>
+            <p className="text-xs text-nootr-muted">Todos os recursos liberados.</p>
+          </div>
         </div>
-        <div className="w-40">
-          <label className="label-caps">País</label>
-          <select
-            className="input-field"
-            value={currentCountry}
-            onChange={(e) => switchCountry(e.target.value)}
+        <Link href="/plano" className="btn-ghost tap text-xs">
+          Assinatura →
+        </Link>
+      </section>
+
+      {/* Duas abas, cada uma com o seu botão de salvar. As duas ficam montadas,
+          então trocar de aba não perde o que ainda não foi salvo. */}
+      <div
+        role="tablist"
+        aria-label="Seções do perfil"
+        className="mt-6 grid grid-cols-2 gap-1 rounded-full border border-nootr-line bg-nootr-card p-1"
+      >
+        {TABS.map((t) => (
+          <button
+            key={t.id}
+            id={`tab-${t.id}`}
+            type="button"
+            role="tab"
+            aria-selected={tab === t.id}
+            aria-controls={`painel-${t.id}`}
+            onClick={() => setTab(t.id)}
+            className={`rounded-full px-3 py-2.5 text-xs font-semibold transition-colors sm:text-sm ${
+              tab === t.id ? "bg-nootr-orange text-nootr-white" : "text-nootr-muted hover:text-nootr-white"
+            }`}
           >
-            {COUNTRY_OPTIONS.map((c) => (
-              <option key={c.id} value={c.id}>
-                {c.label}
-              </option>
+            {t.label}
+          </button>
+        ))}
+      </div>
+
+      <div id="painel-metas" role="tabpanel" aria-labelledby="tab-metas" hidden={tab !== "metas"}>
+        <div className="mt-6 space-y-5">
+          {/* Dados corporais + fórmula */}
+          <section className="card space-y-6">
+            <SectionHeader
+              icon="flame"
+              title="Calorias e metabolismo"
+              subtitle="Defina sua meta manualmente ou deixe o Nootr calcular a partir dos seus dados."
+            />
+            <CalorieCalculator state={calState} onChange={patchCal} />
+          </section>
+
+          {/* Distribuição de macros (%) */}
+          <section className="card">
+            <SectionHeader
+              icon="pie"
+              title="Distribuição de macros"
+              subtitle="Escolha a forma de calcular e como distribuir os macronutrientes."
+            />
+
+          <div className="mt-4 flex flex-wrap gap-2">
+            {[
+              { id: "percent" as const, label: "Por percentual" },
+              { id: "per_kg" as const, label: "Por g/kg de peso" },
+            ].map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setMacroMode(opt.id)}
+                className={`chip ${macroMode === opt.id ? "chip-active" : ""}`}
+              >
+                {opt.label}
+              </button>
             ))}
-          </select>
+          </div>
+
+          {macroMode === "per_kg" ? (
+            <div className="mt-5 rounded-xl bg-nootr-black/40 p-4">
+              {profile?.weight_kg ? (
+                <>
+                  <MacroPerKgEditor
+                    weightKg={profile.weight_kg}
+                    calories={profile.target_calories}
+                    proteinGPerKg={proteinGPerKg}
+                    fatGPerKg={fatGPerKg}
+                    onProteinChange={setProteinGPerKg}
+                    onFatChange={setFatGPerKg}
+                  />
+                </>
+              ) : (
+                <p className="text-sm text-nootr-muted">
+                  Cadastre seu peso acima pra usar as metas por grama por quilo.
+                </p>
+              )}
+            </div>
+          ) : (
+          <>
+          <div className="mt-6 flex flex-wrap items-center gap-8">
+            <MacroDonut protein={proteinPct} carbs={carbsPct} fat={fatPct} />
+            <div className="min-w-[220px] flex-1 space-y-1.5">
+              <MacroPctInput label="Proteína" color="#F76215" value={proteinPct} onChange={setProteinPct} calories={profile?.target_calories} kcalPerG={4} />
+              <MacroPctInput label="Carboidrato" color="#FF9D6A" value={carbsPct} onChange={setCarbsPct} calories={profile?.target_calories} kcalPerG={4} />
+              <MacroPctInput label="Gordura" color="#FFFFFF" value={fatPct} onChange={setFatPct} calories={profile?.target_calories} kcalPerG={9} />
+            </div>
+          </div>
+          <p className={`mt-4 flex items-center gap-1.5 text-xs ${macrosOk ? "text-nootr-faint" : "text-nootr-orangeSoft"}`}>
+            <span className={`h-1.5 w-1.5 rounded-full ${macrosOk ? "bg-nootr-gold/70" : "bg-nootr-orangeSoft"}`} />
+            Soma: {proteinPct + carbsPct + fatPct}%{!macrosOk && ", o ideal é somar 100%"}
+          </p>
+          </>
+          )}
+          </section>
+
+          <section className="card space-y-4">
+            {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
+            {savedMsg && (
+              <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
+                <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
+                {savedMsg}
+              </p>
+            )}
+
+            <div className="flex flex-wrap items-center justify-between gap-4">
+              <div className="space-y-1">
+                {profile?.target_calories ? (
+                  <p className="text-sm text-nootr-muted">
+                    Alvo atual:{" "}
+                    <span className="font-display text-2xl text-nootr-white">
+                      {Math.round(profile.target_calories)}
+                    </span>{" "}
+                    kcal/dia
+                  </p>
+                ) : (
+                  <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
+                )}
+                {/* Só aparece com alteração ainda não salva que muda o alvo. */}
+                {newTarget !== null && newTarget !== currentTarget && (
+                  <p className="text-sm text-nootr-muted">
+                    Novo Alvo:{" "}
+                    <span className="font-display text-2xl text-nootr-orangeSoft">{newTarget}</span> kcal/dia
+                  </p>
+                )}
+              </div>
+              <button onClick={handleSave} disabled={saving} className="btn-primary w-full sm:w-auto">
+                {saving ? "Salvando…" : "Salvar perfil"}
+              </button>
+            </div>
+          </section>
         </div>
       </div>
 
-      {/* Plano */}
-      <section className="mt-10 flex items-center justify-between rounded-xl border border-nootr-line bg-nootr-black px-4 py-3.5">
-        <p className="text-sm text-nootr-cream">
-          Plano:{" "}
-          <span className="font-semibold text-nootr-bordoSoft">
-            {currentPlan === "pro" ? "Pro" : "Basic"}
-          </span>
-        </p>
-        {currentPlan === "basic" ? (
-          <Link href="/plano" className="btn-primary px-4 py-1.5 text-xs">
-            Fazer upgrade
-          </Link>
-        ) : (
-          <Link href="/plano" className="text-xs text-nootr-muted transition-colors hover:text-nootr-bordoSoft">
-            Alterar
-          </Link>
-        )}
-      </section>
-
-      {/* Dados corporais + fórmula */}
-      <section className="card mt-10 space-y-6">
-        <div>
-          <p className="label-caps">Cálculo de calorias</p>
-          <div className="mt-2 flex flex-wrap gap-2">
-            <button
-              onClick={() => setFormula("manual")}
-              className={`chip ${formula === "manual" ? "chip-active" : ""}`}
-            >
-              Definir manualmente
-            </button>
-            <button
-              onClick={() =>
-                setFormula(objective === "weight_loss" ? "mifflin_st_jeor" : "harris_benedict")
-              }
-              className={`chip ${formula !== "manual" ? "chip-active" : ""}`}
-            >
-              Calcular
-            </button>
-          </div>
+      <div id="painel-preferencias" role="tabpanel" aria-labelledby="tab-preferencias" hidden={tab !== "preferencias"}>
+        <div className="mt-6">
+          <PreferencesSection token={token} />
         </div>
-
-        {formula === "manual" ? (
-          <div className="max-w-xs">
-            <label className="label-caps">Calorias diárias (kcal)</label>
-            <input
-              className="input-field"
-              inputMode="numeric"
-              placeholder="Ex: 2000"
-              value={manualCalories}
-              onChange={(e) => setManualCalories(e.target.value)}
-            />
-          </div>
-        ) : (
-          <div className="grid gap-4 sm:grid-cols-2">
-            <div className="sm:col-span-2">
-              <label className="label-caps">Objetivo</label>
-              <div className="flex flex-wrap gap-2">
-                {OBJECTIVE_OPTIONS.map((opt) => (
-                  <button
-                    key={opt.id}
-                    onClick={() => {
-                      setObjective(opt.id as "weight_loss" | "muscle_gain");
-                      setFormula(opt.formula);
-                    }}
-                    className={`chip ${objective === opt.id ? "chip-active" : ""}`}
-                  >
-                    {opt.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="label-caps">Sexo</label>
-              <div className="flex gap-2">
-                {[
-                  { id: "m", label: "Masculino" },
-                  { id: "f", label: "Feminino" },
-                ].map((s) => (
-                  <button
-                    key={s.id}
-                    onClick={() => setSex(s.id as "m" | "f")}
-                    className={`chip flex-1 ${sex === s.id ? "chip-active" : ""}`}
-                  >
-                    {s.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-            <div>
-              <label className="label-caps">Idade</label>
-              <input className="input-field" inputMode="numeric" placeholder="anos" value={age} onChange={(e) => setAge(e.target.value)} />
-            </div>
-            <div>
-              <label className="label-caps">Peso (kg)</label>
-              <input className="input-field" inputMode="decimal" placeholder="Ex: 72,5" value={weight} onChange={(e) => setWeight(e.target.value)} />
-            </div>
-            <div>
-              <label className="label-caps">Altura (cm)</label>
-              <input className="input-field" inputMode="numeric" placeholder="Ex: 175" value={height} onChange={(e) => setHeight(e.target.value)} />
-            </div>
-            <div className="sm:col-span-2">
-              <label className="label-caps">Nível de atividade</label>
-              <div className="flex flex-wrap gap-2">
-                {ACTIVITY_OPTIONS.map((a) => (
-                  <button
-                    key={a.id}
-                    onClick={() => setActivity(a.id)}
-                    className={`chip ${activity === a.id ? "chip-active" : ""}`}
-                    title={a.hint}
-                  >
-                    {a.label}
-                  </button>
-                ))}
-              </div>
-            </div>
-          </div>
-        )}
-
-        {/* Distribuição de macros (%) */}
-        <div className="border-t border-nootr-line pt-6">
-          <p className="label-caps">Distribuição de macros (% das calorias)</p>
-          <p className="mb-4 mt-1 text-xs text-nootr-muted">
-            Usada para redefinir os alimentos na substituição (busca bater a proteína, mantendo carbo/gordura perto do original) e como alvo no montar dieta.
-          </p>
-          <div className="flex flex-wrap items-center gap-8">
-            <MacroDonut protein={proteinPct} carbs={carbsPct} fat={fatPct} />
-            <div className="min-w-[220px] flex-1 space-y-3">
-              <MacroPctInput label="Proteína" color="#8A1E32" value={proteinPct} onChange={setProteinPct} calories={profile?.target_calories} kcalPerG={4} />
-              <MacroPctInput label="Carboidrato" color="#B04A5C" value={carbsPct} onChange={setCarbsPct} calories={profile?.target_calories} kcalPerG={4} />
-              <MacroPctInput label="Gordura" color="#EDE8E2" value={fatPct} onChange={setFatPct} calories={profile?.target_calories} kcalPerG={9} />
-            </div>
-          </div>
-          <p className={`mt-3 text-xs ${proteinPct + carbsPct + fatPct === 100 ? "text-nootr-faint" : "text-nootr-bordoSoft"}`}>
-            Soma: {proteinPct + carbsPct + fatPct}%{proteinPct + carbsPct + fatPct !== 100 && ", o ideal é somar 100%"}
-          </p>
-        </div>
-
-        {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
-        {savedMsg && <p className="text-sm text-emerald-400/90">{savedMsg}</p>}
-
-        <div className="flex items-center justify-between border-t border-nootr-line pt-5">
-          {profile?.target_calories ? (
-            <p className="text-sm text-nootr-muted">
-              Alvo atual:{" "}
-              <span className="font-display text-2xl text-nootr-cream">
-                {Math.round(profile.target_calories)}
-              </span>{" "}
-              kcal/dia
-            </p>
-          ) : (
-            <p className="text-sm text-nootr-faint">Nenhum alvo definido ainda.</p>
-          )}
-          <button onClick={handleSave} disabled={saving} className="btn-primary">
-            {saving ? "Salvando…" : "Salvar perfil"}
-          </button>
-        </div>
-      </section>
-
-      <PreferencesSection token={token} />
+      </div>
     </div>
   );
 }
 
-interface SelectedFood {
-  full_name: string;
-  display_name: string;
-}
-
-/** Igual ao TagListInput, mas os itens vêm de uma busca na base TACO (autocomplete)
- * em vez de texto livre, garante que a preferência é um alimento real, com id, que o
- * matching consegue usar como desempate (ex: "banana" na dieta + "Banana, nanica" aqui). */
-function TacoTagListInput({
-  token,
-  label,
-  hint,
-  value,
-  onChange,
-}: {
-  token: string;
-  label: string;
-  hint: string;
-  value: string[];
-  onChange: (v: string[]) => void;
-}) {
-  const [query, setQuery] = useState("");
-  const [results, setResults] = useState<TacoFoodResult[]>([]);
-  const [open, setOpen] = useState(false);
-  const [searching, setSearching] = useState(false);
-  const [selected, setSelected] = useState<SelectedFood[]>([]);
-  const [resolving, setResolving] = useState(false);
-  const boxRef = useRef<HTMLDivElement>(null);
-
-  // Sincronizar quando value muda (reload da página), resolve todos os
-  // nomes em paralelo (não um de cada vez) pra não parecer que os itens
-  // salvos sumiram enquanto carrega.
-  useEffect(() => {
-    let active = true;
-    const syncFromProp = async () => {
-      if (value.length === 0) {
-        setSelected([]);
-        return;
-      }
-      setResolving(true);
-      const newSelected = await Promise.all(
-        value.map(async (fullName) => {
-          const existing = selected.find((s) => s.full_name === fullName);
-          if (existing) return existing;
-          try {
-            const data = await nootrApi.searchFoods(token, fullName);
-            const match = data.results.find((r) => r.full_name === fullName);
-            return { full_name: fullName, display_name: match?.name || fullName };
-          } catch {
-            return { full_name: fullName, display_name: fullName };
-          }
-        })
-      );
-      if (active) {
-        setSelected(newSelected);
-        setResolving(false);
-      }
-    };
-    syncFromProp();
-    return () => {
-      active = false;
-    };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [value, token]);
-
-  useEffect(() => {
-    if (query.trim().length < 2) {
-      setResults([]);
-      setOpen(false);
-      return;
-    }
-    const t = setTimeout(async () => {
-      setSearching(true);
-      try {
-        const data = await nootrApi.searchFoods(token, query.trim());
-        // Preferência precisa referenciar um item estável da TACO (é o que o
-        // desempate de matching usa), alimentos próprios do usuário ficam de
-        // fora daqui, mesmo que a busca geral os traga.
-        setResults(data.results.filter((r) => r.taco_id != null));
-        setOpen(true);
-      } catch {
-        setResults([]);
-      } finally {
-        setSearching(false);
-      }
-    }, 250);
-    return () => clearTimeout(t);
-  }, [query, token]);
-
-  useEffect(() => {
-    function onClick(e: MouseEvent) {
-      if (boxRef.current && !boxRef.current.contains(e.target as Node)) setOpen(false);
-    }
-    document.addEventListener("mousedown", onClick);
-    return () => document.removeEventListener("mousedown", onClick);
-  }, []);
-
-  function addItem(result: TacoFoodResult) {
-    if (!selected.some((s) => s.full_name.toLowerCase() === result.full_name.toLowerCase())) {
-      const newSelected = [...selected, { full_name: result.full_name, display_name: result.name }];
-      setSelected(newSelected);
-      onChange(newSelected.map((s) => s.full_name));
-    }
-    setQuery("");
-    setResults([]);
-    setOpen(false);
-  }
-
-  function removeItem(index: number) {
-    const newSelected = selected.filter((_, j) => j !== index);
-    setSelected(newSelected);
-    onChange(newSelected.map((s) => s.full_name));
-  }
-
+/** Quantos itens a pessoa já marcou, no canto do cartão. */
+function Count({ value }: { value: number }) {
+  if (value === 0) return null;
   return (
-    <div ref={boxRef} className="relative">
-      <label className="label-caps">{label}</label>
-      <p className="mb-1.5 text-xs text-nootr-faint">{hint}</p>
-      <input
-        className="input-field"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="Buscar alimento na TACO (ex: banana nanica)"
-      />
-      {open && (
-        <div className="absolute z-10 mt-1 max-h-64 w-full overflow-y-auto rounded-xl border border-nootr-line bg-nootr-black shadow-lg">
-          {searching && <p className="px-3 py-2 text-xs text-nootr-faint">Buscando…</p>}
-          {!searching && results.length === 0 && (
-            <p className="px-3 py-2 text-xs text-nootr-faint">Nenhum alimento encontrado.</p>
-          )}
-          {results.map((r) => (
-            <button
-              key={r.taco_id ?? r.full_name}
-              type="button"
-              onClick={() => addItem(r)}
-              className="block w-full px-3 py-2 text-left text-sm text-nootr-cream transition-colors hover:bg-nootr-line/40"
-            >
-              {r.name}
-            </button>
-          ))}
-        </div>
-      )}
-      {resolving && selected.length === 0 && (
-        <p className="mt-2 text-xs text-nootr-faint">Carregando itens salvos…</p>
-      )}
-      {selected.length > 0 && (
-        <div className="mt-2 flex flex-wrap gap-1.5">
-          {selected.map((item, i) => (
-            <span
-              key={`${item.full_name}-${i}`}
-              className="flex items-center gap-1.5 rounded-full border border-nootr-line bg-nootr-black px-3 py-1 text-xs text-nootr-cream"
-            >
-              {item.display_name}
-              <button
-                type="button"
-                onClick={() => removeItem(i)}
-                className="text-nootr-faint hover:text-nootr-bordoSoft"
-                aria-label={`Remover ${item.display_name}`}
-              >
-                ×
-              </button>
-            </span>
-          ))}
-        </div>
-      )}
-    </div>
+    <span className="num rounded-full bg-nootr-black px-2.5 py-1 text-[11px]" aria-label={`${value} selecionados`}>
+      {value}
+    </span>
   );
 }
 
@@ -494,7 +343,8 @@ function PreferencesSection({ token }: { token: string }) {
   const [savedMsg, setSavedMsg] = useState("");
   const [error, setError] = useState("");
 
-  const [avoid, setAvoid] = useState<string[]>([]);
+  const [allergies, setAllergies] = useState<string[]>([]);
+  const [dislikes, setDislikes] = useState<string[]>([]);
   const [likesPantry, setLikesPantry] = useState<string[]>([]);
   const [notes, setNotes] = useState("");
 
@@ -504,7 +354,8 @@ function PreferencesSection({ token }: { token: string }) {
       .getPreferences(token)
       .then((p) => {
         if (!active) return;
-        setAvoid(mergeUnique(p.allergies, p.dislikes));
+        setAllergies(p.allergies);
+        setDislikes(p.dislikes);
         setLikesPantry(mergeUnique(p.likes, p.pantry));
         setNotes(p.notes);
       })
@@ -521,84 +372,117 @@ function PreferencesSection({ token }: { token: string }) {
     setSavedMsg("");
     try {
       await nootrApi.updatePreferences(token, {
-        allergies: avoid,
-        dislikes: avoid,
+        allergies,
+        dislikes,
         likes: likesPantry,
         pantry: likesPantry,
         notes,
       });
       setSavedMsg("Preferências salvas.");
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao salvar");
+      setError(err instanceof Error ? err.message : "Não deu para salvar. Tente de novo.");
     } finally {
       setSaving(false);
     }
   }
 
+  if (loading) return <NootrLoader compact message={LOADING.preferencias} />;
+
+  // Um assunto por cartão. Eles não têm animação de entrada de propósito: ela
+  // faria a lista da busca abrir por trás do cartão seguinte.
   return (
-    <section className="card mt-10 space-y-6">
-      <div>
-        <p className="label-caps">Preferências alimentares</p>
-        <p className="mt-1 text-xs text-nootr-muted">
-          Usamos isso para ajudar a buscar substituições próximas da sua realidade, personalize da sua forma, quanto mais informações, melhor o resultado.
+    <div className="space-y-5">
+      <p className="px-1 text-sm leading-relaxed text-nootr-muted">
+        Ajudam o Nootr a buscar substituições próximas da sua realidade. Quanto mais informações, melhor o
+        resultado.
+      </p>
+
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="shield"
+          title="Alergias | Intolerâncias"
+          subtitle="Marque o que você tem. Esses itens nunca serão sugeridos nas trocas."
+          right={<Count value={allergies.length} />}
+        />
+        <AllergyPicker bare label="Alergias | Intolerâncias" value={allergies} onChange={setAllergies} />
+      </section>
+
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="ban"
+          title="Aversão | Não gosto"
+          subtitle="Busque os alimentos. Eles não serão sugeridos nas trocas."
+          right={<Count value={dislikes.length} />}
+        />
+        <TacoTagListInput bare token={token} label="Aversão | Não gosto" value={dislikes} onChange={setDislikes} />
+      </section>
+
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="heart"
+          title="Gosto | Costumo ter em casa"
+          subtitle="Esses itens escolhidos serão priorizados nas escolhas do Nootr"
+          right={<Count value={likesPantry.length} />}
+        />
+        <TacoTagListInput
+          bare
+          token={token}
+          label="Gosto | Costumo ter em casa"
+          value={likesPantry}
+          onChange={setLikesPantry}
+        />
+      </section>
+
+      <section className="card space-y-5 p-5 sm:p-6">
+        <SectionHeader
+          icon="pencil"
+          title="Observações"
+          subtitle="Escreva aqui detalhes que ajudem o Nootr a escolher melhor as substituições."
+        />
+        <textarea
+          aria-label="Observações"
+          className="input-field min-h-[110px]"
+          value={notes}
+          onChange={(e) => setNotes(e.target.value)}
+          placeholder="Ex: prefiro refeições rápidas de preparar, evito frituras à noite..."
+        />
+      </section>
+
+      {error && <p className="text-sm text-nootr-orangeSoft">{error}</p>}
+      {savedMsg && (
+        <p className="flex items-center gap-1.5 text-sm text-nootr-gold">
+          <span className="h-1.5 w-1.5 rounded-full bg-nootr-gold/80" />
+          {savedMsg}
         </p>
-      </div>
-
-      {loading ? (
-        <p className="text-sm text-nootr-muted">Carregando…</p>
-      ) : (
-        <>
-          <div className="grid gap-6 sm:grid-cols-2">
-            <TagListInput
-              label="Alergias / Não gosto"
-              hint="Esses itens serão evitados pelo Nootr"
-              value={avoid}
-              onChange={setAvoid}
-            />
-            <TacoTagListInput
-              token={token}
-              label="Gosto / Costumo ter em casa"
-              hint="Esses itens escolhidos serão priorizados nas escolhas do Nootr"
-              value={likesPantry}
-              onChange={setLikesPantry}
-            />
-          </div>
-
-          <div>
-            <label className="label-caps">Observações</label>
-            <p className="mb-1.5 text-xs text-nootr-faint">Escreva aqui detalhes para ajudar o Nootr a fazer as melhores escolhas de substituições</p>
-            <textarea
-              className="input-field min-h-[80px]"
-              value={notes}
-              onChange={(e) => setNotes(e.target.value)}
-              placeholder="Ex: prefiro refeições rápidas de preparar, evito frituras à noite..."
-            />
-          </div>
-
-          {error && <p className="text-sm text-nootr-bordoSoft">{error}</p>}
-          {savedMsg && <p className="text-sm text-emerald-400/90">{savedMsg}</p>}
-
-          <button onClick={handleSave} disabled={saving} className="btn-primary">
-            {saving ? "Salvando…" : "Salvar preferências"}
-          </button>
-        </>
       )}
-    </section>
+
+      <button onClick={handleSave} disabled={saving} className="btn-primary w-full py-3">
+        {saving ? "Salvando…" : "Salvar preferências"}
+      </button>
+    </div>
   );
 }
 
 function MacroDonut({ protein, carbs, fat }: { protein: number; carbs: number; fat: number }) {
   const total = protein + carbs + fat;
+  const complete = total === 100;
   const pEnd = protein * 3.6;
   const cEnd = pEnd + carbs * 3.6;
   const fEnd = cEnd + fat * 3.6;
-  const gradient = `conic-gradient(#8A1E32 0deg ${pEnd}deg, #B04A5C ${pEnd}deg ${cEnd}deg, #EDE8E2 ${cEnd}deg ${fEnd}deg, #2A0E15 ${fEnd}deg 360deg)`;
+  const gradient = `conic-gradient(#F76215 0deg ${pEnd}deg, #FF9D6A ${pEnd}deg ${cEnd}deg, #FFFFFF ${cEnd}deg ${fEnd}deg, #1A0B04 ${fEnd}deg 360deg)`;
   return (
-    <div className="relative h-32 w-32 shrink-0 rounded-full" style={{ background: gradient }}>
-      <div className="absolute inset-[12px] flex items-center justify-center rounded-full bg-nootr-black">
-        <span className={`font-display text-xl ${total === 100 ? "text-nootr-cream" : "text-nootr-bordoSoft"}`}>
+    <div
+      className="relative h-32 w-32 shrink-0 rounded-full transition-shadow duration-500"
+      style={{
+        background: gradient,
+        boxShadow: complete ? "0 0 34px rgba(247,98,21,0.28)" : "0 0 0 rgba(0,0,0,0)",
+      }}
+    >
+      <div className="absolute inset-[11px] flex flex-col items-center justify-center rounded-full border border-nootr-line/60 bg-nootr-black">
+        <span className={`font-display text-2xl leading-none transition-colors ${complete ? "text-nootr-white" : "text-nootr-orangeSoft"}`}>
           {total}%
         </span>
+        <span className="mt-0.5 text-[10px] uppercase tracking-caps text-nootr-faint">macros</span>
       </div>
     </div>
   );
@@ -627,10 +511,10 @@ function MacroPctInput({
   }
 
   return (
-    <div className="flex items-center justify-between gap-3">
+    <div className="flex items-center justify-between gap-3 rounded-lg px-2 py-1.5 transition-colors hover:bg-nootr-ember/15">
       <div className="flex items-center gap-2">
-        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color }} />
-        <span className="text-sm text-nootr-cream">{label}</span>
+        <span className="h-2.5 w-2.5 shrink-0 rounded-full" style={{ backgroundColor: color, boxShadow: `0 0 8px ${color}66` }} />
+        <span className="text-sm text-nootr-white">{label}</span>
         {grams != null && <span className="text-xs text-nootr-faint">~{grams}g/dia</span>}
       </div>
       <div className="flex items-center gap-1">
@@ -642,7 +526,8 @@ function MacroPctInput({
           step={1}
           value={value}
           onChange={(e) => commit(e.target.value)}
-          className="input-field w-16 py-1 text-right tabular-nums"
+          aria-label={`${label} (%)`}
+          className="input-field w-20 px-2.5 py-1 text-right tabular-nums"
         />
         <span className="text-sm text-nootr-muted">%</span>
       </div>
@@ -651,5 +536,117 @@ function MacroPctInput({
 }
 
 export default function PerfilPage() {
-  return <RequireAuth>{(token) => <PerfilContent token={token} />}</RequireAuth>;
+  return (
+    <RequireAuth fallback={<NootrLoader message={LOADING.perfil} />}>
+      {(token) => <PerfilContent token={token} />}
+    </RequireAuth>
+  );
+}
+
+// Espelha energy.macro_targets_from_weight (backend) pra atualizar os
+// valores na hora enquanto a pessoa digita, sem ida e volta ao servidor. O
+// piso de segurança (10% mínimo de carboidrato) usa a faixa de referência
+// fixa, igual ao backend, mesmo quando o g/kg é um valor ajustado à mão.
+const _PROTEIN_FLOOR_G_PER_KG = 1.6;
+const _FAT_FLOOR_G_PER_KG = 0.7;
+
+function macroTargetsFromWeightPreview(
+  calories: number, weightKg: number, proteinGPerKg: number, fatGPerKg: number
+) {
+  let proteinG = Math.round(weightKg * proteinGPerKg);
+  let fatG = Math.round(weightKg * fatGPerKg);
+  const minCarbsKcal = calories * 0.1;
+  const usedKcal = proteinG * 4 + fatG * 9;
+  if (calories > 0 && usedKcal > calories - minCarbsKcal) {
+    const shrink = (calories - minCarbsKcal) / usedKcal;
+    proteinG = Math.max(Math.round(weightKg * _PROTEIN_FLOOR_G_PER_KG * shrink), 1);
+    fatG = Math.max(Math.round(weightKg * _FAT_FLOOR_G_PER_KG * shrink), 1);
+  }
+  const carbsG = Math.max(Math.round((calories - proteinG * 4 - fatG * 9) / 4), 0);
+  return { proteinG, carbsG, fatG };
+}
+
+/** Proteína e gordura editáveis em g/kg, carboidrato fecha as calorias, os três com o % correspondente ao lado. */
+function MacroPerKgEditor({
+  weightKg,
+  calories,
+  proteinGPerKg,
+  fatGPerKg,
+  onProteinChange,
+  onFatChange,
+}: {
+  weightKg: number;
+  calories: number | null | undefined;
+  proteinGPerKg: number;
+  fatGPerKg: number;
+  onProteinChange: (v: number) => void;
+  onFatChange: (v: number) => void;
+}) {
+  const cals = calories || 0;
+  const { proteinG, carbsG, fatG } = macroTargetsFromWeightPreview(cals, weightKg, proteinGPerKg, fatGPerKg);
+  const pPct = cals ? Math.round(((proteinG * 4) / cals) * 100) : 0;
+  const cPct = cals ? Math.round(((carbsG * 4) / cals) * 100) : 0;
+  const fPct = cals ? Math.round(((fatG * 9) / cals) * 100) : 0;
+
+  function commit(onChange: (v: number) => void, raw: string) {
+    const n = parseFloat(raw.replace(",", "."));
+    onChange(Number.isNaN(n) ? 0 : Math.max(0, Math.min(10, n)));
+  }
+
+  return (
+    <div className="mt-3 grid gap-2 text-xs sm:grid-cols-3">
+      <div className="rounded-lg bg-nootr-black px-3 py-2.5">
+        <div className="flex items-center justify-between">
+          <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Proteína</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{pPct}%</p>
+        </div>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{proteinG}g</p>
+        <div className="mt-1.5 flex items-center gap-1">
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0.1}
+            max={10}
+            step={0.1}
+            value={proteinGPerKg}
+            onChange={(e) => commit(onProteinChange, e.target.value)}
+            aria-label="Proteína (g/kg)"
+            className="input-field w-16 px-1.5 py-0.5 text-right text-xs tabular-nums"
+          />
+          <span className="text-[10px] text-nootr-faint">g/kg</span>
+        </div>
+      </div>
+
+      <div className="rounded-lg bg-nootr-black px-3 py-2.5">
+        <div className="flex items-center justify-between">
+          <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Carboidrato</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{cPct}%</p>
+        </div>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{carbsG}g</p>
+        <p className="mt-1.5 text-[10px] text-nootr-faint">o que sobra das calorias</p>
+      </div>
+
+      <div className="rounded-lg bg-nootr-black px-3 py-2.5">
+        <div className="flex items-center justify-between">
+          <p className="text-[10px] uppercase tracking-caps text-nootr-faint">Gordura</p>
+          <p className="text-[10px] tabular-nums text-nootr-orangeSoft">{fPct}%</p>
+        </div>
+        <p className="mt-0.5 tabular-nums text-nootr-white">{fatG}g</p>
+        <div className="mt-1.5 flex items-center gap-1">
+          <input
+            type="number"
+            inputMode="decimal"
+            min={0.1}
+            max={10}
+            step={0.1}
+            value={fatGPerKg}
+            onChange={(e) => commit(onFatChange, e.target.value)}
+            aria-label="Gordura (g/kg)"
+            className="input-field w-16 px-1.5 py-0.5 text-right text-xs tabular-nums"
+          />
+          <span className="text-[10px] text-nootr-faint">g/kg</span>
+        </div>
+      </div>
+    </div>
+  );
 }

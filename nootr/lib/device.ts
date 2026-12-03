@@ -19,6 +19,8 @@ export function useIsMobile(): boolean {
   return isMobile;
 }
 
-export function hasBarcodeDetector(): boolean {
-  return typeof window !== "undefined" && "BarcodeDetector" in window;
+/** Câmera disponível (exige HTTPS ou localhost). A leitura do código usa o
+ * BarcodeDetector nativo quando existe e o polyfill no resto (Safari do iPhone). */
+export function hasCamera(): boolean {
+  return typeof navigator !== "undefined" && !!navigator.mediaDevices?.getUserMedia;
 }

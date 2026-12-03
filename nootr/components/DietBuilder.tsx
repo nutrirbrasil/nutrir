@@ -1,18 +1,20 @@
 "use client";
 
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
 import Link from "next/link";
-import { FoodAdder, AddedFoodList, addedFoodToInput, type AddedFood } from "@/components/FoodAdder";
+import { LOADING, NootrLoader } from "@/components/Loaders";
+import { UnsavedChangesGuard } from "@/components/UnsavedChangesGuard";
+import { FoodAdder, AddedFoodList, addedFoodToInput, absoluteFoodToAdded, type AddedFood } from "@/components/FoodAdder";
 import { DishReviewModal, detectDishes, applyDishDecisions, type DetectedDish, type DishDecision } from "@/components/DishReviewModal";
 import { nootrApi } from "@/lib/api";
 import {
-  PRO_DIET_DISCLAIMER,
+  DIET_DISCLAIMER,
   GENERATE_DIET_WARNING,
   GENERATE_DIET_STEPS,
   NOOTRICIONISTA_PATH,
 } from "@/lib/plan";
-import type { DietImportPreview, DietSummary, Meal, Plan, Profile } from "@/lib/types";
+import type { DietImportPreview, DietSummary, Meal, Profile } from "@/lib/types";
 
 interface MealDraft {
   name: string;
@@ -31,22 +33,7 @@ function todayWeekday(): number {
 }
 
 export function mealFoodToAdded(f: Meal["foods"][number]): AddedFood {
-  const grams = f.grams ?? 0;
-  const r = grams > 0 ? 100 / grams : 1;
-  return {
-    taco_id: f.taco_id ?? null,
-    name: f.name,
-    grams,
-    quantity_label: f.quantity,
-    calories: f.calories,
-    protein_g: f.protein_g,
-    carbs_g: f.carbs_g,
-    fat_g: f.fat_g,
-    kcal_100g: Math.round(f.calories * r * 10) / 10,
-    protein_100g: Math.round(f.protein_g * r * 10) / 10,
-    carbs_100g: Math.round(f.carbs_g * r * 10) / 10,
-    fat_100g: Math.round(f.fat_g * r * 10) / 10,
-  };
+  return absoluteFoodToAdded(f);
 }
 
 function dietToDrafts(diet: DietSummary): MealDraft[] {
@@ -57,9 +44,78 @@ function dietToDrafts(diet: DietSummary): MealDraft[] {
   }));
 }
 
+// Ícones das opções da tela "Vamos começar" (traço fino, coerente com o resto do app).
+const ICON_GENERATE = (
+  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M12 3.5l1.8 5.2 5.2 1.8-5.2 1.8L12 17.5l-1.8-5.2L5 10.5l5.2-1.8z" />
+    <path d="M18.5 16.5l.7 2 2 .7-2 .7-.7 2-.7-2-2-.7 2-.7z" />
+  </svg>
+);
+const ICON_IMPORT = (
+  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M13.5 3H7a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2V8.5z" />
+    <path d="M13.5 3v5.5H19" />
+    <path d="M12 17v-5M9.5 14.5L12 17l2.5-2.5" />
+  </svg>
+);
+const ICON_MANUAL = (
+  <svg viewBox="0 0 24 24" width="32" height="32" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" aria-hidden>
+    <path d="M4 20h4L18.5 9.5a2.12 2.12 0 0 0-3-3L5 17z" />
+    <path d="M13.5 6.5l3 3" />
+  </svg>
+);
+
+const WELCOME_OPTION_CLASS =
+  "group block w-full rounded-xl bg-nootr-black/30 p-4 text-left transition-all duration-200 hover:bg-nootr-ember/20";
+
+/** O que a pessoa edita no rascunho, num texto só, pra comparar. */
+function draftSignature(name: string, target: string, meals: MealDraft[]): string {
+  return JSON.stringify([
+    name,
+    target,
+    meals.map((m) => [m.name, m.time, m.foods.map((f) => [f.taco_id, f.name, f.grams, f.quantity_label])]),
+  ]);
+}
+
+/** Linha de opção da tela inicial de montagem (ícone + título + descrição + seta). */
+function WelcomeOption({
+  icon,
+  title,
+  subtitle,
+}: {
+  icon: ReactNode;
+  title: string;
+  subtitle: string;
+}) {
+  return (
+    <span className="flex w-full items-center gap-4">
+      <span className="icon-plain w-9">
+        {icon}
+      </span>
+      <span className="min-w-0 flex-1">
+        <span className="block text-sm font-semibold text-nootr-white">{title}</span>
+        <span className="mt-0.5 block text-xs leading-relaxed text-nootr-muted">{subtitle}</span>
+      </span>
+      <svg
+        width="18"
+        height="18"
+        viewBox="0 0 24 24"
+        fill="none"
+        stroke="currentColor"
+        strokeWidth="1.5"
+        strokeLinecap="round"
+        strokeLinejoin="round"
+        className="shrink-0 text-nootr-faint transition-all group-hover:translate-x-0.5 group-hover:text-nootr-orangeSoft"
+        aria-hidden
+      >
+        <path d="M9 6l6 6-6 6" />
+      </svg>
+    </span>
+  );
+}
+
 export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () => void }) {
   const router = useRouter();
-  const [plan, setPlan] = useState<Plan>("basic");
   const [profile, setProfile] = useState<Profile | null>(null);
   const [diets, setDiets] = useState<DietSummary[]>([]);
   const [dietMode, setDietMode] = useState<DietMode>("dias");
@@ -69,42 +125,81 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
   const [meals, setMeals] = useState<MealDraft[]>([{ ...EMPTY_MEAL, name: "Café da manhã", time: "07:30" }]);
   const [loading, setLoading] = useState(true);
   const [saving, setSaving] = useState(false);
+  const [restoring, setRestoring] = useState(false);
   const [error, setError] = useState("");
   const [savedMsg, setSavedMsg] = useState("");
 
-  // Import (Pro), PDF/Word/Excel da dieta, lido pela IA
-  const [showImport, setShowImport] = useState(false);
+  // Qual caminho de montagem está ativo, só um por vez (ver tela "Vamos
+  // começar" abaixo): gerar com IA, importar arquivo, ou montar manualmente.
+  const [builderView, setBuilderView] = useState<"generate" | "import" | "manual">("manual");
+  // Importação de PDF/Word/Excel da dieta, lido pela IA
   const [importFile, setImportFile] = useState<File | null>(null);
   const [importing, setImporting] = useState(false);
   const [importNote, setImportNote] = useState("");
-  // Gerar dieta pronta (Pro), IA monta batendo a meta do perfil, revisada
+  // Gerar dieta pronta: a IA monta batendo a meta do perfil, revisada
   // por nutricionista parceiro antes de aparecer (ver app/dieta/page.tsx).
-  const [showGenerate, setShowGenerate] = useState(false);
   const [generating, setGenerating] = useState(false);
   const [generateMsg, setGenerateMsg] = useState("");
   // Revisão de pratos compostos (ver DishReviewModal), preenchido entre o
   // preview e a confirmação, só quando o documento tem algum prato detectado.
   const [importPreview, setImportPreview] = useState<DietImportPreview | null>(null);
   const [reviewDishes, setReviewDishes] = useState<DetectedDish[]>([]);
+  const [hasPendingReview, setHasPendingReview] = useState(false);
+  // Tela "Vamos começar" (ver app/dieta/page.tsx): só aparece pra quem ainda
+  // não tem NENHUMA dieta e não está com uma em revisão, evita cair direto
+  // no formulário completo de montagem manual. Uma vez escolhida uma opção,
+  // vira "chosen" pro resto da sessão.
+  const [welcomeChoice, setWelcomeChoice] = useState<"pending" | "chosen">("chosen");
+
+  // Como o rascunho estava quando foi aberto ou salvo: diferença disso é
+  // alteração não salva.
+  const [baseline, setBaseline] = useState("");
+
+  const openDraft = useCallback((nextName: string, nextTarget: string, nextMeals: MealDraft[]) => {
+    setName(nextName);
+    setTargetCalories(nextTarget);
+    setMeals(nextMeals);
+    setBaseline(draftSignature(nextName, nextTarget, nextMeals));
+  }, []);
 
   const loadSlot = useCallback((weekday: number | null, existing: DietSummary[]) => {
     const diet = existing.find((d) => d.weekday === weekday);
     if (diet) {
-      setName(diet.name);
-      setTargetCalories(String(Math.round(diet.daily_calories)));
-      setMeals(dietToDrafts(diet));
+      openDraft(diet.name, String(Math.round(diet.daily_calories)), dietToDrafts(diet));
     } else {
-      setName(weekday === null ? "Minha dieta" : `Dieta de ${WEEKDAYS[weekday]}`);
-      setTargetCalories("");
-      setMeals([{ ...EMPTY_MEAL, name: "Café da manhã", time: "07:30" }]);
+      openDraft(
+        weekday === null ? "Minha dieta" : `Dieta de ${WEEKDAYS[weekday]}`,
+        "",
+        [{ ...EMPTY_MEAL, name: "Café da manhã", time: "07:30" }]
+      );
     }
-  }, []);
+  }, [openDraft]);
+
+  // A dieta salva do slot aberto, pra saber se existe versão do Nootr pra
+  // restaurar (source_meals, ver POST /nootr/diets/{id}/restore).
+  const currentDiet = diets.find((d) => d.weekday === slot);
+
+  async function handleRestoreDiet() {
+    if (!currentDiet) return;
+    if (!confirm("Voltar para a dieta como o Nootr entregou? Suas alterações nesta dieta serão perdidas.")) return;
+    setRestoring(true);
+    setError("");
+    try {
+      const restored = await nootrApi.restoreDiet(token, currentDiet.id);
+      openDraft(restored.name, String(Math.round(restored.daily_calories)), dietToDrafts(restored));
+      await reload();
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Não foi possível restaurar a dieta.");
+    } finally {
+      setRestoring(false);
+    }
+  }
 
   const reload = useCallback(async () => {
     const [dietsData, profileData] = await Promise.all([nootrApi.listDiets(token), nootrApi.getProfile(token)]);
-    setPlan(dietsData.plan);
     setDiets(dietsData.diets);
     setProfile(profileData);
+    setHasPendingReview(dietsData.has_pending_review);
     return dietsData;
   }, [token]);
 
@@ -117,11 +212,12 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         // (weekday=null) e nenhuma por dia da semana, ela está no "plano único".
         const hasWeekdaySpecific = d.diets.some((x) => x.weekday !== null);
         const hasOnlyNull = d.diets.length > 0 && !hasWeekdaySpecific;
-        const initialMode: DietMode = d.plan === "pro" && hasOnlyNull ? "unico" : "dias";
+        const initialMode: DietMode = hasOnlyNull ? "unico" : "dias";
         setDietMode(initialMode);
-        const initialSlot = d.plan === "pro" && initialMode === "dias" ? todayWeekday() : null;
+        const initialSlot = initialMode === "dias" ? todayWeekday() : null;
         setSlot(initialSlot);
         loadSlot(initialSlot, d.diets);
+        setWelcomeChoice(d.diets.length === 0 && !d.has_pending_review ? "pending" : "chosen");
       })
       .catch(() => active && setError("Não foi possível carregar seus dados."))
       .finally(() => active && setLoading(false));
@@ -170,6 +266,8 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
   }
 
   function switchSlot(weekday: number | null) {
+    // Tocar no dia já aberto não pode recarregar e descartar o rascunho.
+    if (weekday === slot) return;
     setSlot(weekday);
     setSavedMsg("");
     setError("");
@@ -237,7 +335,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         await finishImport(preview, [], []);
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao importar");
+      setError(err instanceof Error ? err.message : "Não deu para importar o arquivo. Tente de novo.");
       setImporting(false);
     }
   }
@@ -260,7 +358,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
       setSlot(todaySlot);
       loadSlot(todaySlot, refreshed.diets);
       setImportFile(null);
-      setShowImport(false);
+      setBuilderView("manual");
       setImportPreview(null);
       setReviewDishes([]);
       setSavedMsg(
@@ -269,7 +367,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
           : "Dieta importada e salva para os 7 dias da semana."
       );
       const notes: string[] = [];
-      if (preview.unmatched.length) notes.push(`não casei com a TACO: ${preview.unmatched.join(", ")}`);
+      if (preview.unmatched.length) notes.push(`não encontrei na base: ${preview.unmatched.join(", ")}`);
       const p = res.preferences;
       const learned: string[] = [];
       if (p?.allergies?.length) learned.push(`alergias: ${p.allergies.join(", ")}`);
@@ -279,12 +377,12 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
       if (prof?.protein_pct != null && prof?.carbs_pct != null && prof?.fat_pct != null) {
         learned.push(`macros: ${prof.protein_pct}% proteína / ${prof.carbs_pct}% carbo / ${prof.fat_pct}% gordura`);
       }
-      if (recipesToSave.length) learned.push(`${recipesToSave.length} receita(s) salva(s), pendente(s) de aprovação`);
+      if (recipesToSave.length) learned.push(`${recipesToSave.length} receita(s) salva(s)`);
       if (learned.length) notes.push(`aprendi do PDF, ${learned.join("; ")}`);
       setImportNote(notes.join(" · "));
       onSaved?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao importar");
+      setError(err instanceof Error ? err.message : "Não deu para importar o arquivo. Tente de novo.");
     } finally {
       setImporting(false);
     }
@@ -307,11 +405,10 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
     setGenerating(true);
     try {
       await nootrApi.generateDiet(token);
-      setShowGenerate(false);
       setGenerateMsg("Pedido enviado, sua dieta chega em até 24h, após revisão de um nutricionista parceiro.");
       onSaved?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao gerar dieta");
+      setError(err instanceof Error ? err.message : "Não deu para gerar sua dieta agora. Tente de novo.");
     } finally {
       setGenerating(false);
     }
@@ -341,38 +438,117 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
       // Plano único: remove dietas por dia da semana que possam ter sobrado de
       // um uso anterior de "Dias diferentes", pra não haver ambiguidade sobre
       // qual dieta vale (o motor sempre prioriza a específica do dia).
-      if (dietMode === "unico" && plan === "pro") {
+      if (dietMode === "unico") {
         const stale = diets.filter((d) => d.weekday !== null);
         await Promise.all(stale.map((d) => nootrApi.deleteDiet(token, d.id)));
       }
       await reload();
+      setBaseline(draftSignature(name, targetCalories, meals));
       setSavedMsg("Dieta salva.");
       onSaved?.();
     } catch (err) {
-      setError(err instanceof Error ? err.message : "Erro ao salvar");
+      setError(err instanceof Error ? err.message : "Não deu para salvar sua dieta. Tente de novo.");
     } finally {
       setSaving(false);
     }
   }
 
-  if (loading) return <p className="text-sm text-nootr-muted">Carregando…</p>;
+  if (loading) return <NootrLoader message={LOADING.dieta} />;
+
+  if (welcomeChoice === "pending") {
+    return (
+      <div className="mx-auto max-w-xl">
+        <div className="card">
+          <p className="label-caps text-nootr-orangeSoft">Vamos começar</p>
+          <h2 className="mt-2 font-display text-2xl text-nootr-white sm:text-3xl">Você já tem uma dieta?</h2>
+          <p className="mt-1.5 text-xs text-nootr-muted sm:text-sm">
+            Escolha como quer começar seu plano alimentar. Você pode mudar depois.
+          </p>
+          <div className="mt-6 space-y-3">
+            <button
+              type="button"
+              onClick={() => {
+                setBuilderView("generate");
+                setWelcomeChoice("chosen");
+              }}
+              className={WELCOME_OPTION_CLASS}
+            >
+              <WelcomeOption
+                icon={ICON_GENERATE}
+                title="Não, não tenho nenhum tipo de plano alimentar"
+                subtitle="O Nootr gera uma dieta pronta pra você, revisada por um nutricionista."
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBuilderView("import");
+                setWelcomeChoice("chosen");
+              }}
+              className={WELCOME_OPTION_CLASS}
+            >
+              <WelcomeOption
+                icon={ICON_IMPORT}
+                title="Sim, desejo importar o arquivo da minha dieta"
+                subtitle="Envie o PDF, Word ou Excel e a IA monta tudo automaticamente."
+              />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setBuilderView("manual");
+                setWelcomeChoice("chosen");
+              }}
+              className={WELCOME_OPTION_CLASS}
+            >
+              <WelcomeOption
+                icon={ICON_MANUAL}
+                title="Sim, prefiro montar toda dieta manualmente"
+                subtitle="Monte refeição por refeição com alimentos, código de barras e receitas."
+              />
+            </button>
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  const dirty = baseline !== "" && draftSignature(name, targetCalories, meals) !== baseline;
 
   return (
     <div>
-      <div className="flex flex-wrap items-center justify-end gap-3">
-        {plan === "pro" && (
-          <button onClick={() => setShowGenerate((v) => !v)} className="btn-secondary text-xs">
-            {showGenerate ? "Fechar" : "Gerar dieta pronta (IA)"}
+      <UnsavedChangesGuard when={dirty} />
+      <div className="flex flex-wrap items-center gap-2">
+        {profile?.ai_diet_generated_at && hasPendingReview ? (
+          <span className="chip cursor-default opacity-70">Aguardando revisão do Nutricionista</span>
+        ) : !profile?.ai_diet_generated_at ? (
+          <button
+            type="button"
+            onClick={() => setBuilderView("generate")}
+            className={`chip ${builderView === "generate" ? "chip-active" : ""}`}
+          >
+            Gerar dieta com Nootr IA
           </button>
-        )}
-        {plan === "pro" && (
-          <button onClick={() => setShowImport((v) => !v)} className="btn-secondary text-xs">
-            {showImport ? "Fechar importação" : "Importar dieta (IA)"}
-          </button>
-        )}
+        ) : null}
+        <button
+          type="button"
+          onClick={() => setBuilderView("import")}
+          className={`chip ${builderView === "import" ? "chip-active" : ""}`}
+        >
+          Importar dieta com Nootr IA
+        </button>
+        <button
+          type="button"
+          onClick={() => setBuilderView("manual")}
+          className={`chip ${builderView === "manual" ? "chip-active" : ""}`}
+        >
+          Montar manualmente
+        </button>
       </div>
 
-      {plan === "pro" && showGenerate && (
+      {builderView === "generate" && (
         <div className="card mt-5">
           <p className="label-caps">Gerar Dieta (Receba em até 24h)</p>
           {profile?.ai_diet_generated_at ? (
@@ -381,25 +557,23 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             </p>
           ) : (
             <>
-              <p className="mt-2 text-xs text-nootr-bordoSoft">
-                <strong>{GENERATE_DIET_WARNING.split("! ")[0]}!</strong> {GENERATE_DIET_WARNING.split("! ")[1]}
-              </p>
+              <p className="mt-2 text-xs text-nootr-orangeSoft">{GENERATE_DIET_WARNING}</p>
 
               <ol className="mt-4 space-y-2 text-xs text-nootr-muted">
                 {GENERATE_DIET_STEPS.map((step, i) => (
                   <li key={step} className="flex gap-2">
-                    <span className="shrink-0 font-semibold text-nootr-bordoSoft">{i + 1}.</span>
+                    <span className="shrink-0 font-semibold text-nootr-orangeSoft">{i + 1}.</span>
                     <span>{step}</span>
                   </li>
                 ))}
               </ol>
 
               <p className="mt-4 text-xs text-nootr-faint">
-                <span className="font-semibold">Obs:</span> {PRO_DIET_DISCLAIMER} Se você quiser um
-                acompanhamento nutricional e um desconto exclusivo para usuários do Nootr Pro, acesse{" "}
+                <span className="font-semibold">Obs:</span> {DIET_DISCLAIMER} Se você quiser um
+                acompanhamento nutricional e um desconto exclusivo para assinantes do Nootr, acesse{" "}
                 <Link
                   href={NOOTRICIONISTA_PATH}
-                  className="text-nootr-bordoSoft underline decoration-nootr-bordo/50 hover:text-nootr-cream"
+                  className="text-nootr-orangeSoft underline decoration-nootr-orange/50 hover:text-nootr-white"
                 >
                   &quot;Nootricionista&quot;
                 </Link>
@@ -407,11 +581,11 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               </p>
 
               {!profile?.target_calories && (
-                <p className="mt-4 text-xs text-nootr-bordoSoft">
+                <p className="mt-4 text-xs text-nootr-orangeSoft">
                   Defina sua meta calórica em Perfil antes de gerar.
                 </p>
               )}
-              {generateMsg && <p className="mt-3 text-xs text-emerald-400/90">{generateMsg}</p>}
+              {generateMsg && <p className="mt-3 text-xs text-nootr-gold">{generateMsg}</p>}
               <button
                 onClick={handleGenerate}
                 disabled={generating || !profile?.target_calories}
@@ -424,15 +598,15 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         </div>
       )}
 
-      {plan === "pro" && showImport && (
+      {builderView === "import" && (
         <div className="card mt-5">
-          <p className="label-caps">Importar dieta (Pro)</p>
+          <p className="label-caps">Importar dieta</p>
           <p className="mb-3 mt-1 text-xs text-nootr-muted">
             Envie o arquivo da dieta montada pela nutricionista, PDF, Word (.docx) ou Excel (.xlsx). A IA
             lê o documento, monta as refeições e também guarda alergias, gostos e substituições que ela já
             tenha sugerido.
           </p>
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-nootr-line px-4 py-8 text-center transition-colors hover:border-nootr-bordo/60">
+          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-nootr-line px-4 py-8 text-center transition-colors hover:border-nootr-orange/60">
             <input
               type="file"
               accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -440,7 +614,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
             />
             <span className="text-2xl">📄</span>
-            <span className="text-sm text-nootr-cream">
+            <span className="text-sm text-nootr-white">
               {importFile ? importFile.name : "Clique para escolher o arquivo (PDF, Word ou Excel)"}
             </span>
             {!importFile && <span className="text-xs text-nootr-faint">Máximo 15MB</span>}
@@ -454,13 +628,13 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         </div>
       )}
 
-      {plan === "pro" ? (
+      {builderView === "manual" && (
         <>
           <div className="mt-8 flex flex-wrap gap-2">
-            <button onClick={() => switchDietMode("dias")} className={`chip ${dietMode === "dias" ? "chip-active" : ""}`}>
+            <button data-leaves={dietMode !== "dias" ? "" : undefined} onClick={() => switchDietMode("dias")} className={`chip ${dietMode === "dias" ? "chip-active" : ""}`}>
               Dias diferentes
             </button>
-            <button onClick={() => switchDietMode("unico")} className={`chip ${dietMode === "unico" ? "chip-active" : ""}`}>
+            <button data-leaves={dietMode !== "unico" ? "" : undefined} onClick={() => switchDietMode("unico")} className={`chip ${dietMode === "unico" ? "chip-active" : ""}`}>
               Plano único
             </button>
           </div>
@@ -471,19 +645,21 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                 {WEEKDAYS.map((label, i) => (
                   <button
                     key={label}
+                    data-leaves={slot !== i ? "" : undefined}
                     onClick={() => switchSlot(i)}
-                    className={`chip ${slot === i ? "chip-active" : ""} ${diets.some((d) => d.weekday === i) ? "border-nootr-bordo/50" : ""}`}
+                    className={`chip ${slot === i ? "chip-active" : ""} ${diets.some((d) => d.weekday === i) ? "border-nootr-orange/50" : ""}`}
                   >
                     {label}
-                    {diets.some((d) => d.weekday === i) && <span className="ml-1 text-nootr-bordoSoft">•</span>}
+                    {diets.some((d) => d.weekday === i) && <span className="ml-1 text-nootr-orangeSoft">•</span>}
                   </button>
                 ))}
               </div>
 
               {diets.some((d) => d.weekday !== slot && d.weekday !== null) && (
                 <div className="flex items-center gap-2">
-                  <label className="text-xs text-nootr-muted">Copiar de:</label>
+                  <label className="text-xs text-nootr-muted" htmlFor={`diet-builder-copy-from-${slot}`}>Copiar de:</label>
                   <select
+                    id={`diet-builder-copy-from-${slot}`}
                     className="input-field w-auto py-1.5 text-xs"
                     value=""
                     onChange={(e) => {
@@ -507,30 +683,26 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             </div>
           ) : (
             <p className="mt-3 text-xs text-nootr-muted">
-              Uma única dieta vale para todos os dias da semana, como no plano Basic.
+              Uma única dieta vale para todos os dias da semana.
             </p>
           )}
         </>
-      ) : (
-        <p className="mt-8 rounded-xl border border-nootr-line bg-nootr-wine/30 px-4 py-3 text-xs text-nootr-muted">
-          Plano <strong className="text-nootr-cream">Basic</strong>, 1 dieta base para todos os dias. No{" "}
-          <strong className="text-nootr-bordoSoft">Pro</strong>: uma dieta por dia da semana (ou um plano único,
-          se preferir) e importação por IA.
-        </p>
       )}
 
+      {builderView === "manual" && (
       <div className="mt-6 grid gap-8 lg:grid-cols-[1fr_320px]">
         <div className="space-y-6">
           <div className="card space-y-4">
             <div className="grid gap-4 sm:grid-cols-2">
               <div>
-                <label className="label-caps">Nome da dieta</label>
-                <input className="input-field" value={name} onChange={(e) => setName(e.target.value)} />
+                <label className="label-caps" htmlFor="diet-builder-name">Nome da dieta</label>
+                <input id="diet-builder-name" className="input-field" value={name} onChange={(e) => setName(e.target.value)} />
               </div>
               <div>
-                <label className="label-caps">Calorias alvo (kcal/dia)</label>
+                <label className="label-caps" htmlFor="diet-builder-target-calories">Calorias alvo (kcal/dia)</label>
                 <div className="flex gap-2">
                   <input
+                    id="diet-builder-target-calories"
                     className="input-field"
                     inputMode="numeric"
                     placeholder={`automático (${totals.calories || "0"})`}
@@ -546,7 +718,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                       {Math.round(profile.target_calories)} do perfil
                     </button>
                   ) : (
-                    <button type="button" onClick={() => router.push("/perfil")} className="btn-secondary shrink-0 whitespace-nowrap px-3 text-xs">
+                    <button type="button" data-leaves="" onClick={() => router.push("/perfil")} className="btn-secondary shrink-0 whitespace-nowrap px-3 text-xs">
                       Calcular no perfil
                     </button>
                   )}
@@ -560,20 +732,20 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
               <div className="flex items-end justify-between gap-3">
                 <div className="grid flex-1 gap-3 sm:grid-cols-[1fr_120px]">
                   <div>
-                    <label className="label-caps">Refeição</label>
-                    <input className="input-field" placeholder="Ex: Café da manhã" value={meal.name} onChange={(e) => updateMeal(i, { name: e.target.value })} />
+                    <label className="label-caps" htmlFor={`diet-builder-meal-name-${i}`}>Refeição</label>
+                    <input id={`diet-builder-meal-name-${i}`} className="input-field" placeholder="Ex: Café da manhã" value={meal.name} onChange={(e) => updateMeal(i, { name: e.target.value })} />
                   </div>
                   <div>
-                    <label className="label-caps">Horário</label>
-                    <input type="time" className="input-field" value={meal.time} onChange={(e) => updateMeal(i, { time: e.target.value })} />
+                    <label className="label-caps" htmlFor={`diet-builder-meal-time-${i}`}>Horário</label>
+                    <input id={`diet-builder-meal-time-${i}`} type="time" className="input-field" value={meal.time} onChange={(e) => updateMeal(i, { time: e.target.value })} />
                   </div>
                 </div>
-                <div className="flex shrink-0 gap-2 pb-2.5 text-xs text-nootr-muted">
-                  <button type="button" title="Mover para cima" disabled={i === 0} onClick={() => moveMeal(i, -1)} className="transition-colors hover:text-nootr-cream disabled:opacity-30">↑</button>
-                  <button type="button" title="Mover para baixo" disabled={i === meals.length - 1} onClick={() => moveMeal(i, 1)} className="transition-colors hover:text-nootr-cream disabled:opacity-30">↓</button>
-                  <button type="button" title="Duplicar" onClick={() => duplicateMeal(i)} className="transition-colors hover:text-nootr-bordoSoft">duplicar</button>
+                <div className="flex shrink-0 gap-4 pb-2.5 text-xs text-nootr-muted sm:gap-2">
+                  <button type="button" title="Mover para cima" disabled={i === 0} onClick={() => moveMeal(i, -1)} className="tap transition-colors hover:text-nootr-white disabled:opacity-30">↑</button>
+                  <button type="button" title="Mover para baixo" disabled={i === meals.length - 1} onClick={() => moveMeal(i, 1)} className="tap transition-colors hover:text-nootr-white disabled:opacity-30">↓</button>
+                  <button type="button" title="Duplicar" onClick={() => duplicateMeal(i)} className="tap transition-colors hover:text-nootr-orangeSoft">duplicar</button>
                   {meals.length > 1 && (
-                    <button type="button" onClick={() => setMeals((prev) => prev.filter((_, j) => j !== i))} className="transition-colors hover:text-nootr-bordoSoft">remover</button>
+                    <button type="button" onClick={() => setMeals((prev) => prev.filter((_, j) => j !== i))} className="tap transition-colors hover:text-nootr-orangeSoft">remover</button>
                   )}
                 </div>
               </div>
@@ -598,6 +770,17 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
           <button type="button" onClick={() => setMeals((prev) => [...prev, { ...EMPTY_MEAL }])} className="btn-secondary w-full">
             + Adicionar refeição
           </button>
+          {currentDiet?.source_meals && currentDiet.source_meals.length > 0 && (
+            <button
+              type="button"
+              onClick={handleRestoreDiet}
+              disabled={restoring}
+              className="mt-2 w-full text-center text-xs text-nootr-muted transition-colors hover:text-nootr-orangeSoft disabled:opacity-60"
+              title="Volta esta dieta exatamente como o Nootr entregou, desfazendo suas alterações"
+            >
+              {restoring ? "Restaurando…" : "↺ Restaurar dieta do Nootr"}
+            </button>
+          )}
           {meals.some((m) => m.foods.length > 0) && (
             <button
               type="button"
@@ -606,7 +789,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
                   setMeals((prev) => prev.map((m) => ({ ...m, foods: [] })));
                 }
               }}
-              className="mt-2 w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-bordoSoft"
+              className="tap mt-2 w-full text-center text-xs text-nootr-faint transition-colors hover:text-nootr-orangeSoft"
             >
               Limpar dieta (remover todos os alimentos)
             </button>
@@ -616,15 +799,15 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
         <aside className="h-fit lg:sticky lg:top-24">
           <div className="card">
             <p className="label-caps">Resumo do dia</p>
-            <p className="mt-1 font-display text-5xl text-nootr-cream">
+            <p className="mt-1 font-display text-4xl text-nootr-white sm:text-5xl">
               {totals.calories}
-              <span className="ml-1 text-lg text-nootr-muted">kcal</span>
+              <span className="ml-1 text-base text-nootr-muted sm:text-lg">kcal</span>
               {profile?.target_calories && (
                 <span className="ml-2 text-sm text-nootr-faint">/ {Math.round(profile.target_calories)} meta</span>
               )}
             </p>
             {profile?.target_calories && totals.calories > profile.target_calories && (
-              <p className="mt-1 text-xs font-semibold text-nootr-bordoSoft">
+              <p className="mt-1 text-xs font-semibold text-nootr-orangeSoft">
                 +{Math.round(totals.calories - profile.target_calories)} kcal acima da meta
               </p>
             )}
@@ -638,13 +821,13 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
             {!targets && (
               <p className="mt-3 text-xs text-nootr-faint">
                 Defina suas metas de macro no{" "}
-                <button onClick={() => router.push("/perfil")} className="text-nootr-bordoSoft hover:underline">perfil</button>{" "}
+                <button onClick={() => router.push("/perfil")} className="text-nootr-orangeSoft hover:underline">perfil</button>{" "}
                 para comparar aqui.
               </p>
             )}
 
-            {error && <p className="mt-4 text-sm text-nootr-bordoSoft">{error}</p>}
-            {savedMsg && <p className="mt-4 text-sm text-emerald-400/90">{savedMsg}</p>}
+            {error && <p className="mt-4 text-sm text-nootr-orangeSoft">{error}</p>}
+            {savedMsg && <p className="mt-4 text-sm text-nootr-gold">{savedMsg}</p>}
 
             <button onClick={handleSave} disabled={saving} className="btn-primary mt-5 w-full">
               {saving ? "Salvando…" : "Salvar dieta"}
@@ -652,6 +835,7 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
           </div>
         </aside>
       </div>
+      )}
 
       {importPreview && reviewDishes.length > 0 && (
         <DishReviewModal
@@ -685,7 +869,7 @@ function MacroLine({
     <div>
       <div className="flex items-baseline justify-between">
         <span className="text-nootr-muted">{label}</span>
-        <span className="tabular-nums text-nootr-cream">
+        <span className="tabular-nums text-nootr-white">
           {grams}g <span className="text-xs text-nootr-faint">({pct}%)</span>
           {targetG != null && (
             <span className="text-xs text-nootr-faint">
@@ -696,7 +880,7 @@ function MacroLine({
         </span>
       </div>
       {isOver && (
-        <p className="mt-0.5 text-right text-xs font-semibold text-nootr-bordoSoft">
+        <p className="mt-0.5 text-right text-xs font-semibold text-nootr-orangeSoft">
           +{Math.round(excess)}g acima da meta
         </p>
       )}
@@ -704,7 +888,7 @@ function MacroLine({
         <div className="mt-1 h-1 overflow-hidden rounded-full bg-nootr-line">
           <div
             className={`h-full rounded-full bg-gradient-to-r ${
-              isOver ? "from-nootr-bordoSoft to-nootr-bordoSoft" : "from-nootr-bordoDeep to-nootr-bordo"
+              isOver ? "from-nootr-orangeSoft to-nootr-orangeSoft" : "from-nootr-orangeDeep to-nootr-orange"
             }`}
             style={{ width: `${pctOfTarget}%` }}
           />

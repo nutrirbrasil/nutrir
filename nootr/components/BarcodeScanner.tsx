@@ -50,11 +50,19 @@ export function BarcodeScanner({
           await videoRef.current.play();
         }
 
-        const Detector = window.BarcodeDetector;
+        // Chrome/Android tem o detector nativo. Safari do iPhone não tem: usa o
+        // polyfill (ZXing em WebAssembly), carregado só quando precisa.
+        let Detector = window.BarcodeDetector;
         if (!Detector) {
-          setError("Seu navegador não suporta leitura automática de código de barras.");
-          return;
+          try {
+            const mod = await import("barcode-detector/ponyfill");
+            Detector = mod.BarcodeDetector as unknown as typeof Detector;
+          } catch {
+            setError("Não foi possível carregar o leitor de código de barras. Verifique sua conexão.");
+            return;
+          }
         }
+        if (stopped || !Detector) return;
         const detector = new Detector({
           formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128"],
         });
@@ -87,17 +95,23 @@ export function BarcodeScanner({
   }, [onDetected]);
 
   return (
-    <div className="rounded-xl border border-nootr-line bg-nootr-black p-3">
-      <div className="flex items-center justify-between">
-        <p className="text-xs uppercase tracking-caps text-nootr-muted">Aponte para o código de barras</p>
-        <button type="button" onClick={onClose} className="text-xs text-nootr-muted hover:text-nootr-bordoSoft">
-          cancelar
+    <div className="fixed inset-0 z-[100] flex flex-col bg-black">
+      <video ref={videoRef} className="absolute inset-0 h-full w-full object-cover" muted playsInline />
+      <div className="relative z-10 flex items-center justify-between bg-gradient-to-b from-black/80 to-transparent p-4 pt-[max(1rem,env(safe-area-inset-top))]">
+        <p className="text-sm font-semibold text-white">Aponte para o código de barras</p>
+        <button
+          type="button"
+          onClick={onClose}
+          aria-label="Fechar câmera"
+          className="flex h-10 w-10 items-center justify-center rounded-full bg-black/60 text-xl text-white"
+        >
+          ×
         </button>
       </div>
       {error ? (
-        <p className="mt-3 text-sm text-nootr-bordoSoft">{error}</p>
+        <p className="relative z-10 m-auto max-w-xs px-4 text-center text-sm text-nootr-orangeSoft">{error}</p>
       ) : (
-        <video ref={videoRef} className="mt-3 aspect-video w-full rounded-lg bg-black object-cover" muted playsInline />
+        <div className="pointer-events-none relative z-10 m-auto h-40 w-[80%] max-w-sm rounded-2xl border-2 border-nootr-orange shadow-[0_0_0_9999px_rgba(0,0,0,0.5)]" />
       )}
     </div>
   );

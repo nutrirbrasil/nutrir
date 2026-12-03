@@ -1,0 +1,731 @@
+"""
+Rotas do Noo, o chat do Nootr.
+
+É a "quarta porta" das substituições: as três funções manuais (comi diferente,
+vou comer diferente, estou em falta) continuam existindo como o caminho de
+precisão, e o Noo é o caminho conversacional que faz as três de uma vez. A
+pessoa descreve em texto livre o que mudou em QUALQUER combinação de refeições
+e ele aplica tudo junto (ver diet_engine.apply_changes), explicando o que fez.
+
+Limite diário por conta (ver services/limits.DAILY_AI_USES): cada mensagem é
+uma chamada de IA, e o teto é o mesmo das funções manuais.
+"""
+import base64
+import re
+
+from fastapi import APIRouter, File, HTTPException, UploadFile
+from pydantic import BaseModel, Field
+
+from backend.app.auth import CurrentUser, CurrentUserDep
+from backend.app.services import (
+    ai, day_topup, diet_engine, energy, food_matcher, limits, repository,
+)
+from backend.app.routes.nootr.diets import FoodIn
+from backend.app.services.locks import one_at_a_time
+from backend.app.services.nutrition import resolve_food
+from backend.app.services.portion import parse_portion
+
+router = APIRouter(prefix="/nootr/noo", tags=["Nootr - Noo"])
+
+# Formatos que os navegadores de fato gravam com MediaRecorder (webm/ogg no
+# Chrome/Firefox, mp4/aac no Safari) e que o Gemini aceita como inline_data.
+_AUDIO_MIME_TYPES = {
+    "audio/webm", "audio/ogg", "audio/mp4", "audio/mpeg", "audio/aac", "audio/wav",
+}
+# ~2 minutos de voz comprimida com folga. É um recado curto ("comi X e Y no
+# almoço"), não um áudio longo, e o limite protege o custo da transcrição.
+_MAX_AUDIO_BYTES = 4 * 1024 * 1024
+
+# Quando um "added" sozinho (sem nenhum "skipped" junto) já passa dessa fração
+# das calorias da refeição planejada, ele é grande o bastante pra SER a
+# refeição, não só um extra nela (ver regra 15 do prompt e o uso em
+# _run_turn). Pedido explícito: "comi pizza no jantar" é ambíguo entre "a
+# pizza substituiu o jantar" e "comi a pizza além do jantar inteiro", e só a
+# segunda leitura é uma pura adição.
+_AMBIGUOUS_ADDITION_RATIO = 0.7
+
+# Frases que já desambiguam sozinhas, sem precisar perguntar (ver
+# _disambiguates_addition_vs_replacement). Comparadas contra o texto
+# NORMALIZADO (sem acento, minúsculo, ver food_matcher.normalize), por isso
+# aqui também vêm sem acento.
+_ADDITION_CLEAR_PHRASES = ("alem", "tambem", "junto com", "a mais", "de sobremesa", "extra")
+_REPLACEMENT_CLEAR_PHRASES = (
+    "no lugar", "em vez", "ao inves", "em substituicao", "substitu", "troquei", "trocando",
+)
+
+
+def _disambiguates_addition_vs_replacement(text_norm: str) -> bool:
+    """True se a própria mensagem já deixa claro se um alimento grande citado
+    é pra ENTRAR NO LUGAR da refeição planejada ou ALÉM dela, dispensando a
+    pergunta de esclarecimento (ver _AMBIGUOUS_ADDITION_RATIO)."""
+    return any(p in text_norm for p in (*_ADDITION_CLEAR_PHRASES, *_REPLACEMENT_CLEAR_PHRASES))
+
+
+_NAME_STOPWORDS = {"de", "da", "do", "das", "dos", "com", "em", "e", "a", "o", "na", "no"}
+
+
+def _name_tokens(name: str) -> set[str]:
+    return {
+        food_matcher._singular(t) for t in food_matcher.normalize(name).split() if t not in _NAME_STOPWORDS
+    }
+
+
+def _match_skipped(foods: list[dict], skipped: list[str]) -> tuple[list[str], list[str]]:
+    """Casa os nomes que a IA pôs em `skipped` com os alimentos reais da
+    refeição. Devolve (nomes dos alimentos a tirar, nomes que não casaram).
+
+    O nome nem sempre volta idêntico: a IA encurta ("ovo" pra "Ovo de galinha")
+    ou repete a quantidade da tabela ("Pão de forma sem glúten (2 fatias)").
+    Igualdade exata deixava o item no plano enquanto a `reply` dizia que tinha
+    saído. Aqui vale igualdade, ou um nome contido no outro (por palavras), e
+    só quando UM alimento é o melhor candidato: com dois empatados ("pão" com
+    pão de forma e pão francês na mesma refeição) não chuta qual tirar."""
+    matched: list[str] = []
+    not_found: list[str] = []
+    for raw in skipped:
+        key = food_matcher.normalize(raw).split()
+        exact = [f for f in foods if food_matcher.normalize(f["name"]).split() == key]
+        if exact:
+            candidates = exact
+        else:
+            tokens = _name_tokens(raw)
+            named = [f for f in foods if tokens and tokens <= _name_tokens(f["name"])]
+            if named:
+                # A IA encurtou o nome: só vale se um alimento é o único que o contém.
+                candidates = named if len(named) == 1 else []
+            else:
+                # A IA acrescentou palavras (quantidade da tabela): vence o alimento
+                # cujo nome inteiro aparece no texto dela, com mais palavras.
+                inside = [(len(ft), f) for f in foods if (ft := _name_tokens(f["name"])) and ft <= tokens]
+                top = max((n for n, _ in inside), default=0)
+                best = [f for n, f in inside if n == top]
+                candidates = best if len(best) == 1 else []
+        if candidates:
+            name = candidates[0]["name"]
+            if name not in matched:
+                matched.append(name)
+        else:
+            not_found.append(raw)
+    return matched, not_found
+
+
+class NooMessageIn(BaseModel):
+    text: str = Field(min_length=1, max_length=1000)
+
+
+def _targets_for(profile: dict | None, day_plan: dict) -> dict:
+    """Metas do dia (mesma fonte das substituições manuais, ver energy.day_targets)."""
+    profile = profile or {}
+    return energy.day_targets(
+        profile, day_plan["daily_calories"], day_plan["daily_protein_g"],
+        day_plan["daily_carbs_g"], day_plan["daily_fat_g"],
+    )
+
+
+def _resolve_added(
+    items: list[dict], prefs: dict, country: str, text_norm_history: str, unresolved: list[str],
+    blocked_allergens: list[str] | None = None,
+) -> list[dict]:
+    """Casa os alimentos que o Noo propôs com a TACO.
+
+    O filtro de alergia (matches_allergen) só é aplicado a um item se a
+    PRÓPRIA PESSOA não citou esse alimento em nenhuma mensagem dela hoje
+    (`text_norm_history`, não só a atual, ver call site pra entender por quê:
+    o nome do alimento pode ter vindo numa mensagem anterior, com a
+    quantidade só chegando nesta): nesse caso é o Nootr escolhendo por conta
+    própria (ex: "quero algo a mais no jantar" -> a IA decide o quê), e aí a
+    barreira de segurança vale. Se a pessoa citou o alimento (ex: "comi
+    amendoim"), ela já decidiu por conta própria, não faz sentido bloquear o
+    registro do que ela mesma disse que comeu/vai comer, só porque bate com
+    uma alergia cadastrada.
+
+    `unresolved`: lista (compartilhada entre chamadas) onde entram os nomes
+    de alimentos que nem a busca determinística nem a IA de estimativa
+    souberam identificar, pra send_message avisar a pessoa a cadastrar em
+    "Meus Alimentos" em vez de aplicar um chute genérico sem relação com o
+    alimento real.
+
+    `blocked_allergens`: lista (compartilhada entre chamadas) onde entram os
+    nomes de itens que o filtro de alergia acima BLOQUEOU de verdade. Sem
+    isso, a `reply` da IA (gerada ANTES desse filtro rodar) continuava
+    afirmando que um ingrediente entrou no cálculo (ex: "vou considerar
+    frango, farinha, ovo e óleo" pra decompor uma torta) mesmo quando a
+    farinha foi barrada por causa de alergia a glúten, uma resposta que
+    mente sobre o que aconteceu de verdade pra alguém com restrição real.
+
+    Propositalmente NÃO usa a preferência da despensa (`preferred_taco_ids`)
+    pra desempatar o match: aqui é uma descrição de um evento real específico, e
+    a despensa pode ter justamente a versão "sem alérgeno" de um alimento
+    (ex: "Pão de forma sem glúten" de quem é alérgico a glúten), o que
+    esconderia silenciosamente o alérgeno de verdade quando a pessoa descreve
+    ter comido a versão comum (achado testando ao vivo)."""
+    tie_resolver = ai.build_country_tie_resolver(country)
+    allergies = prefs.get("allergies") or []
+    disliked_ids = food_matcher.disliked_taco_ids(prefs)
+
+    out: list[dict] = []
+    for item in items:
+        # Quantidade vazia = o próprio Noo não soube que porção assumir e já
+        # perguntou na `reply` (ver regra 11/quantity vazio do prompt), não
+        # aplica esse item agora, só quando a pessoa responder a quantidade.
+        if not item["quantity"].strip():
+            continue
+        match = food_matcher.find_food(item["name"], tie_resolver=tie_resolver)
+        # Alimento que a busca determinística não cobre (nem TACO, nem extra,
+        # nem lista de itens comuns): em vez do placeholder genérico ancorado
+        # só na caloria da refeição, pede uma estimativa nutricional real pra
+        # IA (ex: "kingcrab"). Se a IA também não reconhecer, não aplica nada
+        # (chutar macros de um alimento que ninguém identificou seria pior
+        # que não registrar), avisa a pessoa a cadastrar em Meus Alimentos.
+        if match.source == "estimate":
+            estimated = ai.estimate_unknown_food(item["name"])
+            if not estimated:
+                unresolved.append(item["name"])
+                continue
+            match = food_matcher.MatchResult(
+                name=item["name"].strip().capitalize(),
+                calories=estimated["kcal_100g"], protein_g=estimated["protein_100g"],
+                carbs_g=estimated["carbs_100g"], fat_g=estimated["fat_100g"],
+                grams=100.0, source="ai_estimate", confidence="media",
+            )
+        # Confere tanto o nome que a IA propôs quanto o nome REAL do alimento
+        # casado: a IA às vezes reformula o que a pessoa disse (ex: pessoa
+        # disse "danoninho", IA propõe "petit suisse", o nome real casado é
+        # "Queijo 'petit suisse' (Danoninho)"), então só olhar pro texto da
+        # IA perdia a menção que a pessoa realmente fez.
+        candidate_words = [
+            w for w in food_matcher.normalize(item["name"] + " " + match.name).split() if len(w) > 3
+        ]
+        user_named_it = any(w in text_norm_history for w in candidate_words)
+        # Mesmo raciocínio acima, mas pra apelido (ex: "cacetinho"): a IA
+        # normaliza o nome pro alimento "oficial" (ex: "pão francês") antes
+        # de devolver o item, então nem a palavra que a IA propôs nem a do
+        # alimento casado batem contra o texto original, que só tem o
+        # apelido. Duas descrições que resolvem pra EXATAMENTE a mesma
+        # macro-assinatura de _COMMON_FOODS são apelidos do mesmo alimento,
+        # mesmo com chaves de nome diferentes (ver food_matcher.common_food_signature).
+        if not user_named_it and match.source == "common":
+            user_named_it = food_matcher.common_food_signature(text_norm_history) == food_matcher.common_food_signature(item["name"])
+        # Checa o nome que o Noo propôs (`item["name"]`) JUNTO com o alimento
+        # casado (`match.name`), concatenados na mesma string, não um OR de
+        # duas checagens separadas: quando o matcher cai num item comum/
+        # estimativa genérica, o nome final pode perder a palavra que
+        # denunciava o alérgeno OU perder um "sem X" que a descrição original
+        # declarava (ex: "hambúrguer sem pão" casando com o item genérico
+        # "Hamburguer", que
+        # por padrão conta como glúten). Concatenado, o "sem pão" e o
+        # "hamburguer" ficam visíveis juntos pra `matches_allergen` decidir.
+        # Aversão ("Não gosto") segue a mesma regra da alergia: a IA não escolhe
+        # esse alimento por conta própria, mas se a PESSOA citou, vale.
+        blocks = food_matcher.matches_allergen(f"{match.name} {item['name']}", allergies) or (
+            match.taco_id is not None and match.taco_id in disliked_ids
+        )
+        if not user_named_it and blocks:
+            if blocked_allergens is not None:
+                blocked_allergens.append(match.name)
+            continue
+        grams = parse_portion(item["quantity"], food_hint=item["name"]) or match.grams or 100.0
+        label = item["quantity"][:60] or None
+        if match.taco_id is not None:
+            resolved = resolve_food(FoodIn(taco_id=match.taco_id, grams=grams, quantity_label=label))
+            if resolved:
+                out.append(resolved)
+            continue
+        # Fora da TACO (item comum ou estimativa): entra como alimento próprio
+        # com as macros por 100g que o matcher estimou.
+        base = match.grams or 100.0
+        ratio = 100.0 / base
+        resolved = resolve_food(FoodIn(
+            name=match.name[:120], grams=grams, quantity_label=label,
+            kcal_100g=round(match.calories * ratio, 1),
+            protein_100g=round(match.protein_g * ratio, 1),
+            carbs_100g=round(match.carbs_g * ratio, 1),
+            fat_100g=round(match.fat_g * ratio, 1),
+        ))
+        if resolved:
+            out.append(resolved)
+    return out
+
+
+_ONLY_WORD = re.compile(r"(?<![a-z])(apenas|so|somente)(?![a-z])")
+
+
+def _day_gap_note(result: dict) -> str | None:
+    """Frase honesta com o que o dia ainda deve/passa da meta depois do ajuste,
+    ou None se fechou dentro da tolerância (calorias: diet_engine.calorie_tolerance;
+    proteína e gordura: diet_engine.MACRO_TOLERANCE_G, pra cima e pra baixo)."""
+    cal = result.get("remaining_calories") or 0
+    tolerance = diet_engine.calorie_tolerance(result["targets"]["calories"])
+    parts = []
+    if abs(cal) > tolerance:
+        parts.append(f"{abs(round(cal))} kcal {'abaixo' if cal > 0 else 'acima'} da meta")
+    for key, label in (("remaining_protein_g", "proteína"), ("remaining_fat_g", "gordura")):
+        gap = result.get(key) or 0
+        if abs(gap) > diet_engine.MACRO_TOLERANCE_G:
+            parts.append(f"{abs(round(gap))}g de {label} {'abaixo' if gap > 0 else 'acima'} da meta")
+    if not parts:
+        return None
+    return (
+        f"Só um aviso: com essa mudança o dia fechou {' e '.join(parts)}. "
+        f"Não consegui compensar tudo com o que ainda resta do dia."
+    )
+
+
+@router.get("")
+def get_conversation(user: CurrentUser = CurrentUserDep):
+    """Conversa de hoje + quanto ainda resta de mensagens.
+
+    `already_eaten_ids`: `None` quando ainda não perguntamos quais refeições
+    já rolaram hoje (o front mostra o checklist inicial nesse caso, ver
+    components/NooChat.tsx), uma lista (mesmo vazia) quando já perguntamos.
+    """
+    day_plan = repository.get_or_create_day_plan(user)
+    used = (day_plan or {}).get("noo_messages_used") or 0
+    limit = limits.daily_ai_limit((day_plan or {}).get("noo_reset_count") or 0)
+    return {
+        "messages": repository.list_noo_messages_today(user),
+        "used": used,
+        "limit": limit,
+        "remaining": max(limit - used, 0),
+        "already_eaten_ids": (day_plan or {}).get("noo_already_eaten"),
+    }
+
+
+class AlreadyEatenIn(BaseModel):
+    meal_ids: list[str] = Field(default_factory=list)
+
+
+@router.put("/already-eaten")
+def set_already_eaten(body: AlreadyEatenIn, user: CurrentUser = CurrentUserDep):
+    """
+    Checklist inicial do Noo: quais refeições a pessoa já comeu hoje, ANTES
+    de começar a conversa de verdade (ver components/NooChat.tsx). Não é uma
+    mensagem de chat (não consome o limite diário de IA, não é uma chamada de
+    IA), só grava a informação determinística que os turnos seguintes do Noo
+    (e o motor de rebalanceamento) vão respeitar (ver _run_turn abaixo).
+
+    Une com o que já estava marcado em vez de substituir (mesmo raciocínio de
+    `_run_turn`: só ADICIONA conhecimento, nunca destrava de volta uma
+    refeição que já tinha sido confirmada como comida).
+    """
+    day_plan = repository.get_or_create_day_plan(user)
+    if day_plan is None:
+        raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
+    known_ids = {m["id"] for m in day_plan["meals"]}
+    merged = sorted({*(day_plan.get("noo_already_eaten") or []), *(body.meal_ids)} & known_ids)
+    repository.update_noo_already_eaten(user, day_plan["id"], merged)
+    return {"already_eaten_ids": merged}
+
+
+@router.post("")
+def send_message(body: NooMessageIn, user: CurrentUser = CurrentUserDep):
+    """
+    Um turno de conversa. Quando o Noo entende que algo mudou no dia, as
+    mudanças são aplicadas na hora sobre o plano do dia (nunca na dieta
+    template, igual às substituições manuais) e a resposta já volta com o dia
+    ajustado e o diff do que mudou.
+    """
+    with one_at_a_time(user.id, "ia"):
+        return _run_turn(body.text, user)
+
+
+@router.post("/audio")
+async def send_audio(file: UploadFile = File(...), user: CurrentUser = CurrentUserDep):
+    """
+    Mesmo turno de conversa, só que falado: o áudio é transcrito e o texto segue
+    EXATAMENTE o mesmo caminho de uma mensagem digitada, inclusive
+    consumindo uma mensagem do limite do dia.
+
+    A transcrição vira a mensagem e o áudio fica junto dela (a limpeza do
+    banco apaga os dois em até 48h). A resposta devolve `transcript` pro chat
+    mostrar o que foi entendido (a pessoa precisa poder conferir e corrigir).
+    """
+    with one_at_a_time(user.id, "ia"):
+        return await _audio_turn(file, user)
+
+
+async def _audio_turn(file: UploadFile, user: CurrentUser) -> dict:
+    # O MediaRecorder do navegador manda o codec junto ("audio/webm;codecs=opus"),
+    # o tipo base é o que interessa aqui e é o que o Gemini espera.
+    mime = (file.content_type or "").split(";")[0].strip().lower()
+    if mime not in _AUDIO_MIME_TYPES:
+        raise HTTPException(status_code=400, detail="Formato de áudio não suportado.")
+
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="Áudio vazio.")
+    if len(raw) > _MAX_AUDIO_BYTES:
+        raise HTTPException(status_code=400, detail="Áudio muito longo (máximo 2 minutos).")
+
+    # Limite do dia conferido ANTES de transcrever: a transcrição é uma
+    # chamada de IA à parte, não faz sentido gastá-la num turno que o
+    # _run_turn vai recusar logo depois de qualquer jeito.
+    day_plan = repository.get_or_create_day_plan(user)
+    if day_plan is None:
+        raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
+    limits.check_daily_ai(day_plan)
+
+    try:
+        transcript = ai.transcribe_audio(raw, mime)
+    except ai.AIError as exc:
+        raise HTTPException(
+            status_code=502, detail="Não consegui transcrever o áudio agora, tente de novo em instantes.",
+        ) from exc
+    transcript = transcript.strip()[:1000]
+    if not transcript:
+        raise HTTPException(status_code=422, detail="Não consegui entender o áudio. Tenta de novo?")
+
+    # O áudio vai junto da mensagem pra pessoa conseguir reouvir o que ela
+    # mesma falou (estilo WhatsApp) e conferir contra a transcrição.
+    audio_url = f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}"
+    result = _run_turn(transcript, user, audio=audio_url)
+    return {**result, "transcript": transcript, "audio": audio_url}
+
+
+def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
+    """
+    O turno de conversa em si, compartilhado pelo texto digitado e pelo áudio
+    transcrito (ver send_message/send_audio): a partir daqui os dois são
+    exatamente a mesma coisa, uma mensagem de texto da pessoa.
+    """
+    profile = repository.get_profile(user)
+    day_plan = repository.get_or_create_day_plan(user)
+    if day_plan is None:
+        raise HTTPException(status_code=409, detail="Monte sua dieta primeiro em /dieta.")
+
+    used, limit = limits.check_daily_ai(day_plan)
+
+    prefs = repository.get_preferences(user) or {}
+    country = (profile or {}).get("country") or "BR"
+    targets = _targets_for(profile, day_plan)
+
+    # Só as mensagens mais recentes vão pra IA: o histórico é texto que a
+    # própria conta grava, sem teto ele viraria custo sem limite.
+    history = [
+        {"role": m["role"], "text": m["text"][:2000]}
+        for m in repository.list_noo_messages_today(user)[-40:]
+    ] + [{"role": "user", "text": text}]
+
+    # Casa os nomes de refeição que o Noo citou com as refeições reais.
+    def find_meal(label: str) -> dict | None:
+        """Casa pelo nome normalizado. Tolera o Noo devolver o rótulo da
+        tabela inteiro ("Café da manhã (07:00)") em vez de só o nome."""
+        key = food_matcher.normalize(label)
+        for meal in day_plan["meals"]:
+            name = food_matcher.normalize(meal["name"])
+            if key == name or key.startswith(name) or name.startswith(key):
+                return meal
+        return None
+
+    # Refeições já travadas de VERDADE (checklist inicial + turnos anteriores
+    # de hoje, ver PUT /already-eaten e o merge logo abaixo), a fonte
+    # determinística que o motor de rebalanceamento respeita. Diferente do
+    # `already_eaten` que a IA devolve a cada turno (só o que ELA entendeu
+    # NESTA mensagem): aqui é o conhecimento ACUMULADO, nunca esquecido entre
+    # mensagens, nem quando a pessoa reabre o Noo mais tarde no mesmo dia sem
+    # repetir o que já tinha dito.
+    stored_eaten_ids = set(day_plan.get("noo_already_eaten") or [])
+    meals_by_id = {m["id"]: m for m in day_plan["meals"]}
+    already_eaten_names = [meals_by_id[mid]["name"] for mid in stored_eaten_ids if mid in meals_by_id]
+
+    try:
+        answer = ai.noo_chat(
+            history, day_plan["meals"], targets,
+            diet_engine.day_macros(day_plan["meals"]), prefs, already_eaten_names,
+        )
+    except ai.AIError as exc:
+        raise HTTPException(
+            status_code=502, detail="Não consegui falar com o Noo agora, tente de novo em instantes.",
+        ) from exc
+
+    # A mensagem do usuário só é gravada depois da IA responder: se a chamada
+    # falhar, ela não consome uma das mensagens do dia.
+    repository.insert_noo_message(user, "user", text, audio=audio)
+
+    def new_meal(name: str, time: str) -> dict:
+        """Cria uma refeição que ainda não existe no dia (ver regra 8 do
+        prompt do Noo: sobremesa/lanche depois da última refeição planejada,
+        por exemplo). Anexada em `day_plan["meals"]` na hora, pra apply_changes
+        já enxergar como parte do dia, o desfazer sozinho não a remove, mas o
+        próximo dia recomeça da dieta original, sem ela."""
+        meal = {"id": f"meal-noo-{len(day_plan['meals']) + 1}", "name": name, "time": time, "foods": []}
+        day_plan["meals"].append(meal)
+        return meal
+
+    text_norm = food_matcher.normalize(text)
+    # Todas as mensagens da PESSOA hoje (não só a atual), pra achar um
+    # alimento que ela nomeou faseado: "comi leite integral" numa mensagem e
+    # "300ml" na resposta seguinte (quantidade pendente, ver regra 12 do
+    # prompt) são a MESMA troca. Usado só pro filtro de alergia em
+    # `_resolve_added` (`user_named_it`): olhar só a mensagem atual faria o
+    # nome do alimento nunca aparecer nela, e o filtro trataria como se o Noo
+    # tivesse escolhido por conta própria, bloqueando um alimento que a
+    # PRÓPRIA pessoa nomeou só porque ele chegou em duas mensagens. NÃO troca
+    # `text_norm` (usado também pro `meal_mentioned` abaixo): esse outro
+    # precisa continuar restrito à mensagem atual, senão uma refeição citada
+    # há várias mensagens esvaziaria sem aviso nenhum na hora.
+    text_norm_history = food_matcher.normalize(
+        " ".join(m["text"] for m in history if m["role"] == "user")
+    )
+    changes: list[dict] = []
+    unresolved_foods: list[str] = []
+    unresolved_meal_names: list[str] = []
+    unmatched_skipped: list[tuple[str, list[str]]] = []  # (refeição, nomes que não casaram com nada)
+    blocked_allergen_foods: list[str] = []
+    # Rede de segurança determinística pra regra 12 do prompt: se QUALQUER
+    # refeição desta mensagem tem um item de "added" sem quantidade, a
+    # mensagem INTEIRA fica pendente, nenhuma refeição é aplicada ainda,
+    # mesmo as que vieram completas. Achado testando ao vivo: sem isso, uma
+    # mensagem como "não comi o pão do café e vou comer pizza no jantar"
+    # (pizza sem quantidade) aplicava o café na hora e só deixava o jantar
+    # pendente, quando a pessoa espera responder a pizza ANTES de qualquer
+    # coisa mudar (a `reply` da IA já narra dessa forma, ver regra 13).
+    has_pending_quantity = any(
+        not a["quantity"].strip() for change in answer["changes"] for a in change["added"]
+    )
+    # Mesma rede de segurança da regra 15 do prompt: um "added" GRANDE o
+    # bastante pra ser a refeição inteira em si (ex: pizza, hambúrguer),
+    # numa refeição sem nenhum "skipped" (a IA tratou como PURA adição, não
+    # troca), é ambíguo por padrão, a pessoa pode ter dito "comi pizza no
+    # jantar" querendo dizer que a pizza FOI o jantar, não que comeu a pizza
+    # JUNTO com o jantar inteiro planejado (que dobraria a refeição à toa).
+    # Só confia na adição pura quando a MENSAGEM já desambiguou sozinha (ver
+    # `_disambiguates_addition_vs_replacement`). Estimativa de calorias aqui
+    # é só pra decidir se pergunta, não precisa do match fino de variedade
+    # que `_resolve_added` faz de verdade (roda de novo lá embaixo).
+    ambiguous_addition: dict | None = None  # {"meal_name", "food_names"} da 1ª refeição ambígua encontrada
+    if not has_pending_quantity and not _disambiguates_addition_vs_replacement(text_norm):
+        for change in answer["changes"]:
+            if change["skipped"] or not change["added"]:
+                continue
+            meal = find_meal(change["meal"])
+            if meal is None or not meal["foods"]:
+                continue
+            meal_calories = sum(f["calories"] for f in meal["foods"])
+            if meal_calories <= 0:
+                continue
+            matches = [food_matcher.find_food(f"{a['quantity']} {a['name']}".strip()) for a in change["added"]]
+            # Alimento que a busca determinística não reconhece ("estimate",
+            # ver food_matcher.find_food) não tem um número de calorias em
+            # que confiar pra essa conta: deixa pro caminho normal decidir
+            # (ou vira "não conheço esse alimento" mais abaixo, ou a IA de
+            # estimativa resolve). Perguntar "substituiu ou foi além?" com
+            # base numa caloria chutada seria pior que não perguntar.
+            if any(m.source == "estimate" for m in matches):
+                continue
+            added_calories = sum(m.calories or 0.0 for m in matches)
+            if added_calories / meal_calories > _AMBIGUOUS_ADDITION_RATIO:
+                ambiguous_addition = {
+                    "meal_name": meal["name"],
+                    "food_names": [a["name"] for a in change["added"]],
+                }
+                break
+    is_pending = has_pending_quantity or ambiguous_addition is not None
+    for change in [] if is_pending else answer["changes"]:
+        meal = find_meal(change["meal"])
+        newly_created_meal = meal is None
+        if newly_created_meal:
+            # Refeição nova: só vale a pena criar se há algo de fato pra
+            # adicionar (a checagem acima já garante que, se houver, tem
+            # quantidade certa).
+            if not change["added"]:
+                continue
+            meal = new_meal(change["meal"], change.get("time") or "")
+        skipped_names, not_found = _match_skipped(meal["foods"], change["skipped"])
+        if not_found:
+            unmatched_skipped.append((meal["name"], not_found))
+        # Rede de segurança determinística: uma refeição sendo esvaziada por
+        # completo (tudo em skipped, nada em added) só faz sentido se a
+        # pessoa mencionou essa refeição na mensagem atual. Já vimos o Noo
+        # "ajudar" esvaziando refeições nunca citadas (ex: lanche e jantar
+        # zerados numa mensagem que só falava de café e almoço), o motor
+        # determinístico reajusta quantidade de refeição não tocada sozinho,
+        # não precisa (e não pode) vir vazia da IA sem menção nenhuma.
+        empties_meal = skipped_names and len(skipped_names) == len(meal["foods"]) and not change["added"]
+        meal_words = [w for w in food_matcher.normalize(meal["name"]).split() if len(w) > 3]
+        meal_mentioned = any(w in text_norm for w in meal_words)
+        if empties_meal and not meal_mentioned:
+            continue
+        # Defesa: um change sem skipped nem added não pede nada de verdade
+        # (não deve vir da IA assim, mas não custa não tocar a refeição à toa).
+        had_intent = bool(change["skipped"]) or bool(change["added"])
+        if not had_intent:
+            continue
+        before_unresolved = len(unresolved_foods)
+        new_foods = _resolve_added(
+            change["added"], prefs, country, text_norm_history, unresolved_foods, blocked_allergen_foods,
+        )
+        if len(unresolved_foods) > before_unresolved:
+            # Mesma lógica atômica da quantidade vazia: um alimento que nem a
+            # TACO nem a IA de estimativa reconheceram trava a troca INTEIRA
+            # dessa refeição (nem o "skipped" aplica), até a pessoa cadastrar
+            # o alimento em Meus Alimentos. Aplicar só a metade "tira X" e
+            # avisar que falta cadastrar Y seria a mesma distorção do dia que
+            # a regra da quantidade pendente já evita.
+            if newly_created_meal:
+                day_plan["meals"].remove(meal)
+            unresolved_meal_names.append(meal["name"])
+            continue
+        # "Apenas café com 120ml de leite" quer dizer 120ml NO TOTAL, mas o
+        # motor soma itens de mesmo nome: com o leite de 200ml planejado e a
+        # IA devolvendo "leite 120ml" só em `added`, o dia ficava com 320ml.
+        # Quando a pessoa diz "apenas/só/somente", um alimento planejado que
+        # ela cita de novo é SUBSTITUÍDO pelo que ela disse que comeu.
+        if _ONLY_WORD.search(text_norm_history):
+            for new_food in new_foods:
+                for planned in meal["foods"]:
+                    if planned["name"] == new_food["name"] and planned["name"] not in skipped_names:
+                        skipped_names.append(planned["name"])
+        changes.append({
+            "meal_id": meal["id"],
+            "skipped_names": skipped_names,
+            "new_foods": new_foods,
+        })
+
+    # O que a IA entendeu NESTA mensagem some no conhecimento acumulado (nunca
+    # substitui, só adiciona, ver docstring de `stored_eaten_ids` acima):
+    # persiste só quando há algo novo, pra não gravar à toa em todo turno.
+    turn_eaten_ids = {m["id"] for m in (find_meal(n) for n in answer["already_eaten"]) if m}
+    merged_eaten_ids = stored_eaten_ids | turn_eaten_ids
+    if turn_eaten_ids - stored_eaten_ids:
+        repository.update_noo_already_eaten(user, day_plan["id"], sorted(merged_eaten_ids))
+
+    result = None
+    day_view = None
+    if changes:
+        result = diet_engine.apply_changes(day_plan, changes, list(merged_eaten_ids), targets)
+        # Se o rebalanceamento normal não fechou a meta de calorias sozinho
+        # (ex: teto de crescimento por alimento sem mais espaço, ver
+        # diet_engine.calorie_tolerance), tenta um ajuste extra antes de
+        # montar a tela, mesma rede de segurança das 3 funções manuais.
+        day_topup.try_day_topup(result, user, day_plan.get("original_meals"))
+        # Dia inteiro + o que mudou item a item, pronto pra tela (a pessoa
+        # precisa ver o plano completo, não só um extrato das alterações).
+        day_view = diet_engine.build_day_view(day_plan["meals"], result["adjusted_meals"])
+        repository.update_day_plan_meals(user, day_plan["id"], result["adjusted_meals"])
+        repository.insert_substitution_log(user, day_plan["id"], day_plan["plan_date"], {
+            "action": "noo_chat",
+            "description": text[:500],
+            "meal_id": None,
+            "matched_food": None,
+            "match_confidence": None,
+            "delta_calories": result.get("delta_calories"),
+            "remaining_calories": result.get("remaining_calories"),
+            "remaining_protein_g": result.get("remaining_protein_g"),
+        })
+
+    # Alimento que nem a TACO/extra nem a IA de estimativa nutricional
+    # reconheceram: não dá pra aplicar (chutar macros seria pior que não
+    # registrar), e a troca INTEIRA daquela refeição ficou pendente (ver
+    # lógica atômica acima, mesma coisa da quantidade vazia). A reply da IA
+    # já foi gerada assumindo que aplicaria tudo, então o aviso deixa
+    # explícito que essa parte específica NÃO aconteceu ainda, pra não soar
+    # como um lembrete secundário enquanto o resto já mudou.
+    reply = answer["reply"]
+    if ambiguous_addition:
+        # A `reply` da IA foi gerada sem saber do valor calórico real (ela não
+        # recebe números de macro no prompt, só nomes/quantidades), então
+        # provavelmente já narra a adição como se fosse só "a mais". Substitui
+        # inteira em vez de só anexar: nada foi aplicado (`is_pending` acima
+        # travou o turno inteiro), manter o texto antigo junto confundiria
+        # sobre o que já mudou.
+        names = ", ".join(ambiguous_addition["food_names"])
+        reply = (
+            f"Antes de mexer no seu dia: {names} vai substituir a {ambiguous_addition['meal_name']} "
+            f"planejada, ou você vai comer os dois (o que já estava no plano MAIS isso)? Me diga que eu "
+            f"ajusto certinho."
+        )
+    elif unresolved_foods:
+        food_names = ", ".join(dict.fromkeys(unresolved_foods))  # sem duplicata, mantém ordem
+        meal_names = ", ".join(dict.fromkeys(unresolved_meal_names))
+        foods_plural = len(set(unresolved_foods)) > 1
+        meals_plural = len(set(unresolved_meal_names)) > 1
+        reply += (
+            f"\n\nAinda não mudei {'as refeições' if meals_plural else 'a refeição'} de {meal_names} "
+            f"porque não conheço {'esses alimentos' if foods_plural else 'esse alimento'} ({food_names}). "
+            f"Cadastra {'eles' if foods_plural else 'ele'} em Meus Alimentos que aí sim eu aplico certinho."
+        )
+
+    # A `reply` da IA narra "tirei o pão e o ovo" sem saber se o nome que ela
+    # usou casou com algum alimento do plano. Quando um nome de `skipped` não
+    # casou com nada, o item continua no dia, e dizer isso evita a tela
+    # contradizer o texto (achado: o Noo avisou que removeu itens do café que
+    # continuaram na lista).
+    if unmatched_skipped and not ambiguous_addition:
+        parts = [f"{', '.join(names)} ({meal_name})" for meal_name, names in unmatched_skipped]
+        reply += (
+            f"\n\nAtenção: não encontrei {'; '.join(parts)} no seu plano, então não mexi "
+            f"{'nesses itens' if sum(len(n) for _, n in unmatched_skipped) > 1 else 'nesse item'}. "
+            f"Me diga o nome como aparece na dieta que eu removo."
+        )
+
+    # Mesmo raciocínio do aviso acima: a `reply` foi gerada pela IA achando
+    # que ia incluir CADA ingrediente que ela mesma escolheu pra decompor um
+    # prato (ex: "vou considerar frango, farinha, ovo e óleo" pra uma torta),
+    # sem saber ainda que um deles bate com alergia cadastrada. Sem esse
+    # aviso, a pessoa lia que a farinha entrou no cálculo quando na verdade
+    # foi barrada, informação errada bem mais sensível que "não conheço esse
+    # alimento" (aqui é sobre a segurança dela).
+    if blocked_allergen_foods:
+        names = ", ".join(dict.fromkeys(blocked_allergen_foods))
+        plural = len(set(blocked_allergen_foods)) > 1
+        reply += (
+            f"\n\nUma coisa: não incluí {'esses itens' if plural else 'esse item'} ({names}) no ajuste "
+            f"porque {'batem' if plural else 'bate'} com uma alergia, intolerância ou aversão sua cadastrada."
+        )
+
+    # A `reply` da IA sai ANTES do motor rodar, então costuma prometer "mantive
+    # suas metas" mesmo quando, depois do rebalanceamento e do ajuste extra, o
+    # dia ainda fechou fora (ex: almoço inteiro pulado, sem refeição suficiente
+    # pra compensar). Quando sobra lacuna de verdade, diz o número real em vez
+    # de deixar a promessa da IA como a última palavra.
+    if result is not None and not ambiguous_addition:
+        # Último recurso do ajuste de macros (diet_engine.tighten_macros): com
+        # todas as porções já no piso, tirou um alimento inteiro pra fechar a
+        # meta. A `reply` da IA não sabe disso, então conta aqui.
+        removed = (result or {}).get("removed_for_macros") or []
+        if removed:
+            items = "; ".join(f"{r['food']} ({r['meal']})" for r in removed)
+            reply += (
+                f"\n\nPra fechar calorias, proteína e gordura dentro da meta, também tirei: {items}. "
+                f"Se preferir outro ajuste, me diga."
+            )
+        gap_note = _day_gap_note(result)
+        if gap_note:
+            reply += f"\n\n{gap_note}"
+
+    # O snapshot do dia é guardado junto da resposta pra conversa reabrir
+    # mostrando exatamente o que a pessoa viu quando o ajuste foi feito.
+    repository.insert_noo_message(user, "assistant", reply, day_view)
+    new_used = used + 1
+    repository.record_ai_use(user, day_plan["id"], new_used)
+    return {
+        "reply": reply,
+        "day": day_view,
+        "targets": (result or {}).get("targets"),
+        "remaining": max(limit - new_used, 0),
+        "limit": limit,
+    }
+
+
+@router.delete("")
+def reset_noo(user: CurrentUser = CurrentUserDep):
+    """
+    "Reiniciar Noo": limpa a conversa do dia E desfaz todos os ajustes feitos
+    hoje, voltando a dieta pra porção original (ver repository.reset_day_plan).
+    Pode ser feito quantas vezes a pessoa quiser, mas só rende +1 mensagem no
+    limite diário até um teto por plano (NÃO devolve as mensagens já gastas,
+    ver repository.record_ai_use, senão reiniciar viraria um jeito de furar o
+    limite).
+    """
+    repository.delete_noo_messages_today(user)
+    day_plan = repository.get_or_create_day_plan(user)
+    reset_count = 0
+    used = 0
+    if day_plan is not None:
+        original = day_plan.get("original_meals") or day_plan["meals"]
+        reset_count = (day_plan.get("noo_reset_count") or 0) + 1
+        repository.reset_day_plan(user, day_plan["id"], original, reset_count)
+        used = day_plan.get("noo_messages_used") or 0
+    limit = limits.daily_ai_limit(reset_count)
+    return {"ok": True, "remaining": max(limit - used, 0), "limit": limit}

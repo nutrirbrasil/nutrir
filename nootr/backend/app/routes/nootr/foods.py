@@ -1,4 +1,6 @@
 """Rotas Nootr, busca de alimentos (TACO + itens próprios do usuário) e código de barras (Open Food Facts)."""
+from concurrent.futures import ThreadPoolExecutor
+
 import httpx
 from fastapi import APIRouter, HTTPException, Path, Query
 from pydantic import BaseModel, Field
@@ -19,17 +21,22 @@ def search_foods(
 ):
     """
     Busca alimentos na TACO + itens próprios do usuário (cadastrados à mão via
-    "Adicionar novo alimento"). Valores por 100g.
+    "Criar novo alimento"). Valores por 100g.
+
+    A busca na TACO é local (em memória); as duas buscas de alimentos
+    customizados são chamadas de rede ao Supabase, sem dependência entre si,
+    então rodam em paralelo em vez de uma esperar a outra.
     """
     taco_results = food_matcher.search_taco(q, limit=limit)
-    custom_results = repository.search_custom_foods(user, q, limit=limit)
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        own_future = pool.submit(repository.search_custom_foods, user, q, limit=limit)
+        global_future = pool.submit(repository.search_global_custom_foods, user, q, limit=limit)
+        custom_results = own_future.result()
+        global_results = global_future.result()
     # Alimentos aprovados de OUTROS usuários (ver /aprovar), dedupe por id
     # com os próprios, que já vêm em custom_results independente do status.
     own_ids = {c["id"] for c in custom_results}
-    custom_results += [
-        c for c in repository.search_global_custom_foods(user, q, limit=limit)
-        if c["id"] not in own_ids
-    ]
+    custom_results += [c for c in global_results if c["id"] not in own_ids]
     return {
         "results": [
             {
@@ -42,6 +49,7 @@ def search_foods(
                 "protein_g": f.protein_g,
                 "carbs_g": f.carbs_g,
                 "fat_g": f.fat_g,
+                "portion_g": None,
                 "pending_approval": False,
             }
             for f in taco_results
@@ -56,6 +64,7 @@ def search_foods(
                 "protein_g": c["protein_100g"],
                 "carbs_g": c["carbs_100g"],
                 "fat_g": c["fat_100g"],
+                "portion_g": c.get("portion_g"),
                 "pending_approval": c["status"] == "pending",
             }
             for c in custom_results
@@ -71,6 +80,9 @@ class CustomFoodIn(BaseModel):
     fat_100g: float = Field(ge=0, le=100)
     fiber_100g: float | None = Field(default=None, ge=0, le=100)
     sodium_100mg: float | None = Field(default=None, ge=0, le=30000)
+    # Peso da porção que a pessoa usou pra informar os valores. Os macros
+    # continuam por 100g, isto é só o que a tela mostra e pré-preenche.
+    portion_g: float | None = Field(default=None, gt=0, le=3000)
 
 
 @router.get("/custom")
@@ -87,6 +99,16 @@ def create_custom_food(body: CustomFoodIn, user: CurrentUser = CurrentUserDep):
     manual (mesmo processo curado de taco_extra.csv).
     """
     return repository.insert_custom_food(user, body.model_dump())
+
+
+@router.put("/custom/{food_id}")
+def update_custom_food(food_id: str, body: CustomFoodIn, user: CurrentUser = CurrentUserDep):
+    """Edita um alimento próprio. Não mexe em dietas já salvas (elas copiam os valores)."""
+    # exclude_unset: o formulário não edita fibra e sódio, então não os apaga.
+    updated = repository.update_custom_food(user, food_id, body.model_dump(exclude_unset=True))
+    if updated is None:
+        raise HTTPException(status_code=404, detail="Alimento não encontrado")
+    return updated
 
 
 @router.delete("/custom/{food_id}")
@@ -112,7 +134,7 @@ def lookup_barcode(
             timeout=15.0,
         )
     except httpx.HTTPError as exc:
-        raise HTTPException(status_code=502, detail=f"Falha ao consultar Open Food Facts: {exc}") from exc
+        raise HTTPException(status_code=502, detail="Open Food Facts indisponível") from exc
 
     if resp.status_code != 200:
         raise HTTPException(status_code=502, detail="Open Food Facts indisponível")
