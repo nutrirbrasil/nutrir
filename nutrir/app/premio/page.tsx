@@ -7,6 +7,8 @@ import { whatsappContactUrl } from "@/lib/legal";
 import { useProfile } from "@/lib/profile-context";
 
 const REVIEWED_KEY = "nutrir-premio-avaliou";
+const FOLLOWED_KEY = "nutrir-premio-seguiu";
+const PAULA_INSTAGRAM_URL = "https://www.instagram.com/paulipastorino/";
 
 const WHATSAPP_MESSAGE = "Olá, já avaliei vocês no google, gostaria de saber mais sobre o prêmio.";
 
@@ -25,10 +27,12 @@ function StepNumber({ n, done }: { n: number; done?: boolean }) {
 export default function PremioPage() {
   const { isLoggedIn, authLoading } = useProfile();
   const [reviewClicked, setReviewClicked] = useState(false);
+  const [followClicked, setFollowClicked] = useState(false);
 
   useEffect(() => {
     try {
       if (localStorage.getItem(REVIEWED_KEY) === "1") setReviewClicked(true);
+      if (localStorage.getItem(FOLLOWED_KEY) === "1") setFollowClicked(true);
     } catch {
       /* sem armazenamento, o check vale só até recarregar a página */
     }
@@ -43,9 +47,19 @@ export default function PremioPage() {
     }
   }
 
+  function handleFollowClick() {
+    setFollowClicked(true);
+    try {
+      localStorage.setItem(FOLLOWED_KEY, "1");
+    } catch {
+      /* ignora */
+    }
+  }
+
   const loginDone = !authLoading && isLoggedIn;
   const showReview = loginDone;
-  const showWhatsapp = loginDone && reviewClicked;
+  const showFollow = loginDone && reviewClicked;
+  const showWhatsapp = showFollow && followClicked;
 
   return (
     <div className="mx-auto max-w-xl px-4 py-10 md:py-16">
@@ -56,7 +70,7 @@ export default function PremioPage() {
           </p>
           <h1 className="font-display text-3xl font-bold text-nutrir-ink md:text-4xl">Parabéns!</h1>
           <p className="text-base text-nutrir-ink/80">
-            Você ganhou <strong>1 suco de laranja</strong> no seu próximo pedido. É só seguir os 3 passos
+            Você ganhou <strong>1 suco de laranja</strong> no seu próximo pedido. É só seguir os 4 passos
             abaixo para resgatar.
           </p>
         </div>
@@ -103,9 +117,30 @@ export default function PremioPage() {
           </li>
           )}
 
+          {showFollow && (
+          <li className="flex gap-4">
+            <StepNumber n={3} done={followClicked} />
+            <div className="space-y-2">
+              <p className="font-semibold text-nutrir-ink">Siga a nutricionista Paula no Instagram</p>
+              <p className="text-sm text-nutrir-ink/70">
+                Acompanhe as dicas de alimentação da nutricionista Paula Pastorino.
+              </p>
+              <a
+                href={PAULA_INSTAGRAM_URL}
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleFollowClick}
+                className="btn-primary inline-block text-center"
+              >
+                {followClicked ? "Abrir Instagram de novo" : "Seguir no Instagram"}
+              </a>
+            </div>
+          </li>
+          )}
+
           {showWhatsapp && (
           <li className="flex gap-4">
-            <StepNumber n={3} />
+            <StepNumber n={4} />
             <div className="space-y-2">
               <p className="font-semibold text-nutrir-ink">Chame a gente no WhatsApp</p>
               <p className="text-sm text-nutrir-ink/70">
