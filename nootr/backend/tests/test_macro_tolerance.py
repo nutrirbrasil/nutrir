@@ -107,18 +107,20 @@ def no_prefs(monkeypatch):
     monkeypatch.setattr(repository, "get_profile", lambda user: {})
 
 
-def test_fat_fallback_adds_a_fat_food_when_nothing_can_scale(no_prefs):
+def test_closing_adds_a_fat_food_when_nothing_can_scale(no_prefs):
     result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
-    day_topup._try_fat_fallback(result, user=None, original_meals=None)
+    day_topup._close_with_additions(result, user=None, original_meals=None)
     assert result["topup_applied"]
     assert result["remaining_fat_g"] < 8
 
 
-def test_fat_fallback_respects_allergies(no_prefs, monkeypatch):
-    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": ["azeite", "castanha", "abacate"]})
+def test_closing_never_adds_what_the_person_is_allergic_to(no_prefs, monkeypatch):
+    blocked = ["azeite", "castanha", "abacate"]
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": blocked})
     result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
-    day_topup._try_fat_fallback(result, user=None, original_meals=None)
-    assert "topup_applied" not in result
+    day_topup._close_with_additions(result, user=None, original_meals=None)
+    added = " ".join(a.lower() for t in result.get("topup_applied", []) for a in t["additions"])
+    assert not any(b in added for b in blocked)
 
 
 def test_full_chain_without_ai_closes_a_fat_gap(no_prefs, monkeypatch):

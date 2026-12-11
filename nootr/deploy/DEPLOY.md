@@ -49,7 +49,7 @@ anon key + o token do usuário.
    ```bash
    cd /home/zeedo/nutricao/nootr
    python3 -m venv .venv
-   ./.venv/bin/pip install -r backend/requirements.txt
+   ./.venv/bin/pip install -r backend/requirements.txt   # de novo a cada publicação que mude o requirements
    # .env de produção (nootr/.env):
    #   SUPABASE_URL=https://wdzzipprerboclayrcvw.supabase.co
    #   SUPABASE_ANON_KEY=<anon key>

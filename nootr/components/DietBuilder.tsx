@@ -2,18 +2,13 @@
 
 import { useCallback, useEffect, useMemo, useState, type ReactNode } from "react";
 import { useRouter } from "next/navigation";
-import Link from "next/link";
+import { GenerateDietCard } from "@/components/GenerateDietCard";
+import { ImportDietCard } from "@/components/ImportDietCard";
 import { LOADING, NootrLoader } from "@/components/Loaders";
 import { UnsavedChangesGuard } from "@/components/UnsavedChangesGuard";
 import { FoodAdder, AddedFoodList, addedFoodToInput, absoluteFoodToAdded, type AddedFood } from "@/components/FoodAdder";
 import { DishReviewModal, detectDishes, applyDishDecisions, type DetectedDish, type DishDecision } from "@/components/DishReviewModal";
 import { nootrApi } from "@/lib/api";
-import {
-  DIET_DISCLAIMER,
-  GENERATE_DIET_WARNING,
-  GENERATE_DIET_STEPS,
-  NOOTRICIONISTA_PATH,
-} from "@/lib/plan";
 import type { DietImportPreview, DietSummary, Meal, Profile } from "@/lib/types";
 
 interface MealDraft {
@@ -549,83 +544,23 @@ export function DietBuilder({ token, onSaved }: { token: string; onSaved?: () =>
       </div>
 
       {builderView === "generate" && (
-        <div className="card mt-5">
-          <p className="label-caps">Gerar Dieta (Receba em até 24h)</p>
-          {profile?.ai_diet_generated_at ? (
-            <p className="mt-2 text-xs text-nootr-faint">
-              Você já utilizou sua geração gratuita de dieta, esse recurso vale uma única vez por conta.
-            </p>
-          ) : (
-            <>
-              <p className="mt-2 text-xs text-nootr-orangeSoft">{GENERATE_DIET_WARNING}</p>
-
-              <ol className="mt-4 space-y-2 text-xs text-nootr-muted">
-                {GENERATE_DIET_STEPS.map((step, i) => (
-                  <li key={step} className="flex gap-2">
-                    <span className="shrink-0 font-semibold text-nootr-orangeSoft">{i + 1}.</span>
-                    <span>{step}</span>
-                  </li>
-                ))}
-              </ol>
-
-              <p className="mt-4 text-xs text-nootr-faint">
-                <span className="font-semibold">Obs:</span> {DIET_DISCLAIMER} Se você quiser um
-                acompanhamento nutricional e um desconto exclusivo para assinantes do Nootr, acesse{" "}
-                <Link
-                  href={NOOTRICIONISTA_PATH}
-                  className="text-nootr-orangeSoft underline decoration-nootr-orange/50 hover:text-nootr-white"
-                >
-                  &quot;Nootricionista&quot;
-                </Link>
-                .
-              </p>
-
-              {!profile?.target_calories && (
-                <p className="mt-4 text-xs text-nootr-orangeSoft">
-                  Defina sua meta calórica em Perfil antes de gerar.
-                </p>
-              )}
-              {generateMsg && <p className="mt-3 text-xs text-nootr-gold">{generateMsg}</p>}
-              <button
-                onClick={handleGenerate}
-                disabled={generating || !profile?.target_calories}
-                className="btn-primary mt-4 text-xs disabled:opacity-60"
-              >
-                {generating ? "Enviando…" : "Gerar minha dieta"}
-              </button>
-            </>
-          )}
-        </div>
+        <GenerateDietCard
+          used={!!profile?.ai_diet_generated_at}
+          hasTarget={!!profile?.target_calories}
+          generating={generating}
+          message={generateMsg}
+          onGenerate={handleGenerate}
+        />
       )}
 
       {builderView === "import" && (
-        <div className="card mt-5">
-          <p className="label-caps">Importar dieta</p>
-          <p className="mb-3 mt-1 text-xs text-nootr-muted">
-            Envie o arquivo da dieta montada pela nutricionista, PDF, Word (.docx) ou Excel (.xlsx). A IA
-            lê o documento, monta as refeições e também guarda alergias, gostos e substituições que ela já
-            tenha sugerido.
-          </p>
-          <label className="flex cursor-pointer flex-col items-center gap-2 rounded-xl border border-dashed border-nootr-line px-4 py-8 text-center transition-colors hover:border-nootr-orange/60">
-            <input
-              type="file"
-              accept=".pdf,.docx,.xlsx,application/pdf,application/vnd.openxmlformats-officedocument.wordprocessingml.document,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
-              className="hidden"
-              onChange={(e) => setImportFile(e.target.files?.[0] ?? null)}
-            />
-            <span className="text-2xl">📄</span>
-            <span className="text-sm text-nootr-white">
-              {importFile ? importFile.name : "Clique para escolher o arquivo (PDF, Word ou Excel)"}
-            </span>
-            {!importFile && <span className="text-xs text-nootr-faint">Máximo 15MB</span>}
-          </label>
-          <div className="mt-3 flex items-center justify-between gap-3">
-            <p className="text-xs text-nootr-faint">{importNote}</p>
-            <button onClick={handleImport} disabled={importing || !importFile} className="btn-primary text-xs">
-              {importing ? "Lendo o documento…" : "Importar e salvar"}
-            </button>
-          </div>
-        </div>
+        <ImportDietCard
+          file={importFile}
+          importing={importing}
+          note={importNote}
+          onFileChange={setImportFile}
+          onImport={handleImport}
+        />
       )}
 
       {builderView === "manual" && (

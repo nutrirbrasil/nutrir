@@ -404,6 +404,9 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
     else:
         raise HTTPException(status_code=400, detail="Ação inválida")
 
+    # "Em falta" não passa pelo top-up: o dado interno não sai na resposta.
+    result.pop("pre_rebalance_meals", None)
+
     eaten_description = ", ".join(f'{f["name"]} ({f["quantity"]})' for f in foods)
     if body.action in ("ate_different", "will_eat_different") and body.skipped_food_names:
         skipped_description = ", ".join(body.skipped_food_names)
@@ -421,9 +424,15 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
     # conjunto real de alterações.
     result["changes"] = diet_engine.diff_meals(day_plan["meals"], result["adjusted_meals"])
 
+    # "Estou em falta" não é comer: com a chave "comeu" a explicação saía "pra
+    # compensar o que você já comeu".
+    what = (
+        {"estava_em_falta": body.missing_food_name, "vai_usar_no_lugar": description}
+        if body.action == "missing_food" else {"comeu": description}
+    )
     result["ai_explanation"] = ai.explain_change({
         "acao": ACTION_LABELS.get(body.action, body.action),
-        "comeu": description,
+        **what,
         # O que o motor de fato mexeu (ver diet_engine.diff_meals), é sobre
         # isso que a explicação fala; sem isso ela só descreveria os totais.
         "alteracoes": result.get("changes") or [],

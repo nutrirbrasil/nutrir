@@ -165,120 +165,96 @@ def _try_ai_topup(result: dict, user: CurrentUser, original_meals: list[dict] | 
     result["topup_applied"] = applied
 
 
-# Alimentos comuns, em ordem de preferência, pro último recurso determinístico
-# (`_try_macro_fallback`). Cada um passa pelas mesmas barreiras de alergia/"não
-# gosto" que qualquer sugestão automática.
-_PROTEIN_FALLBACK_FOODS = (
-    "peito de frango grelhado", "ovo cozido", "iogurte natural desnatado", "atum", "queijo cottage",
+# Alimentos comuns que o último passo pode acrescentar, em ordem de
+# preferência: (busca, porção mínima, porção máxima, refeição "principal" ou
+# "leve"). Cada um passa pelas mesmas barreiras de alergia/"não gosto" de
+# qualquer sugestão automática.
+_ADDABLE_FOODS = (
+    ("arroz branco cozido", 20, 150, "principal"),
+    ("peito de frango grelhado", 30, 150, "principal"),
+    ("azeite de oliva", 2, 20, "principal"),
+    ("banana prata", 40, 140, "leve"),
+    ("clara de ovo cozida", 30, 150, "leve"),
+    ("iogurte natural desnatado", 80, 200, "leve"),
+    ("pão francês", 25, 100, "leve"),
+    ("queijo cottage", 30, 150, "leve"),
+    ("atum", 40, 120, "principal"),
+    ("castanha de caju", 5, 30, "leve"),
+    ("batata cozida", 40, 200, "principal"),
 )
-_PROTEIN_FALLBACK_MIN_G = 15.0
-_PROTEIN_FALLBACK_MAX_G = 150.0
-_FAT_FALLBACK_FOODS = ("azeite de oliva", "castanha de caju", "abacate")
-_FAT_FALLBACK_MIN_G = 5.0
-_FAT_FALLBACK_MAX_G = 40.0
 
 
 def try_day_topup(result: dict, user: CurrentUser, original_meals: list[dict] | None = None) -> None:
     """Ajuste extra do dia, do mais barato ao mais caro: primeiro só
     reescalando porção (`diet_engine.tighten_macros`, sem IA), depois pela IA
-    (`_try_ai_topup`), depois, se proteína ou gordura ainda ficaram fora da
-    tolerância, pela rede determinística, e por fim reescala de novo pra
-    aparar qualquer sobra que um alimento adicionado tenha causado."""
-    diet_engine.tighten_macros(result, original_meals)
+    (`_try_ai_topup`) e, se o dia ainda estiver fora da tolerância, o fechamento
+    determinístico (`_close_with_additions`), que acrescenta alimento se
+    preciso e recalcula tudo junto."""
+    diet_engine.tighten_macros(result, original_meals, allow_removal=False)
     _try_ai_topup(result, user, original_meals)
-    _try_protein_fallback(result, user, original_meals)
-    _try_fat_fallback(result, user, original_meals)
-    diet_engine.tighten_macros(result, original_meals)
+    diet_engine.tighten_macros(result, original_meals, allow_removal=False)
+    _close_with_additions(result, user, original_meals)
 
 
-def _try_protein_fallback(result: dict, user: CurrentUser, original_meals: list[dict] | None) -> None:
-    """
-    A IA do ajuste extra às vezes ignora a lacuna de proteína e devolve só um
-    alimento gorduroso (achado ao vivo: pizza no lugar do jantar, faltando
-    14g de proteína, ela sugeriu só abacate, mesmo com prioridade explícita no
-    prompt). Como bater proteína é o objetivo do app, se depois dela a lacuna
-    ainda passar da tolerância, adiciona um alimento proteico comum.
-    """
-    _try_macro_fallback(
-        result, user, original_meals, "protein_g", "remaining_protein_g",
-        _PROTEIN_FALLBACK_FOODS, _PROTEIN_FALLBACK_MIN_G, _PROTEIN_FALLBACK_MAX_G,
-    )
-
-
-def _try_fat_fallback(result: dict, user: CurrentUser, original_meals: list[dict] | None) -> None:
-    """Mesma rede da proteína, pra gordura (ex: o azeite foi justamente o que a
-    pessoa não comeu e nenhum alimento gorduroso restante comporta a falta)."""
-    _try_macro_fallback(
-        result, user, original_meals, "fat_g", "remaining_fat_g",
-        _FAT_FALLBACK_FOODS, _FAT_FALLBACK_MIN_G, _FAT_FALLBACK_MAX_G,
-    )
-
-
-def _try_macro_fallback(
-    result: dict, user: CurrentUser, original_meals: list[dict] | None, macro: str, remaining_key: str,
-    foods: tuple[str, ...], min_g: float, max_g: float,
-) -> None:
-    """
-    Adiciona um alimento comum, em porção calculada pra cobrir a lacuna de
-    `macro`, numa refeição ajustável, sem estourar a tolerância de calorias.
-    Não faz nada se a lacuna já está dentro da tolerância ou se não houver
-    candidato seguro.
-    """
-    if not result.get("can_top_up"):
-        return
-    gap = result.get(remaining_key) or 0
-    if gap <= diet_engine.MACRO_TOLERANCE_G:
-        return
+def _addition_options(result: dict, user: CurrentUser) -> list[dict]:
+    """Os alimentos que podem entrar, cada um já na refeição onde combina (a
+    do mesmo tipo com menos proteína hoje) e na porção mínima."""
     adjustable_ids = set(result.get("adjustable_meal_ids") or [])
-    candidates = [m for m in result["adjusted_meals"] if m["id"] in adjustable_ids]
-    if not candidates:
-        return
-    target_meal = next(
-        (m for m in reversed(candidates) if any(k in food_matcher.normalize(m["name"]) for k in ("almoc", "jant"))),
-        candidates[-1],
-    )
-
+    meals = [m for m in result["adjusted_meals"] if m["id"] in adjustable_ids]
+    if not meals:
+        return []
     prefs = repository.get_preferences(user) or {}
     blocked = [*(prefs.get("allergies") or []), *(prefs.get("dislikes") or [])]
     disliked_ids = food_matcher.disliked_taco_ids(prefs)
     preferred_ids = food_matcher.preferred_taco_ids([*prefs.get("likes", []), *prefs.get("pantry", [])])
     tie_resolver = ai.build_country_tie_resolver((repository.get_profile(user) or {}).get("country") or "BR")
-    tolerance = diet_engine.calorie_tolerance(result["targets"]["calories"])
 
-    for name in foods:
-        match = food_matcher.find_food(name, preferred=preferred_ids, tie_resolver=tie_resolver)
-        per_portion = getattr(match, macro)
-        if match.source == "estimate" or not match.grams or per_portion <= 0:
+    def is_main(meal):
+        return any(k in food_matcher.normalize(meal["name"]) for k in ("almoc", "jant"))
+
+    options = []
+    for query, min_g, max_g, kind in _ADDABLE_FOODS:
+        match = food_matcher.find_food(query, preferred=preferred_ids, tie_resolver=tie_resolver)
+        if match.source == "estimate" or not match.grams:
             continue
-        if food_matcher.matches_allergen(f"{match.name} {name}", blocked):
+        if food_matcher.matches_allergen(f"{match.name} {query}", blocked):
             continue
         if match.taco_id is not None and match.taco_id in disliked_ids:
             continue
-        grams = min(max(gap * match.grams / per_portion, min_g), max_g)
-        scale = grams / match.grams
-        addition = {
-            "name": match.name, "calories": match.calories * scale, "protein_g": match.protein_g * scale,
-            "carbs_g": match.carbs_g * scale, "fat_g": match.fat_g * scale,
-            "grams": grams, "quantity": f"{round(grams)}g",
-        }
-        meals = diet_engine.apply_meal_changes(result["adjusted_meals"], target_meal["name"], [addition], [])
-        if meals is None:
+        same_kind = [m for m in meals if is_main(m) == (kind == "principal")] or meals
+        # o que a refeição já tem se resolve por quantidade: nada de reduzir um
+        # iogurte e pôr outro iogurte do lado
+        family = food_matcher.normalize(match.name).split()[0]
+        free = [
+            m for m in same_kind
+            if all(food_matcher.normalize(f["name"]).split()[0] != family for f in m["foods"])
+        ]
+        if not free:
             continue
-        if original_meals:
-            meals = diet_engine.cap_meal_growth(original_meals, meals, fallback_meals=result["adjusted_meals"])
-        after = diet_engine.day_macros(meals)
-        tgt = result["targets"]
-        # Não troca uma lacuna de macro por um estouro de calorias.
-        if after["calories"] - tgt["calories"] > tolerance:
-            continue
-        if tgt[macro] - after[macro] >= gap:
-            continue
-        result["adjusted_meals"] = meals
-        result["macros_after"] = after
-        result["remaining_calories"] = round(tgt["calories"] - after["calories"])
-        result["remaining_protein_g"] = round(tgt["protein_g"] - after["protein_g"])
-        result["remaining_fat_g"] = round(tgt["fat_g"] - after["fat_g"])
-        result["topup_applied"] = [*(result.get("topup_applied") or []), {
-            "meal_name": target_meal["name"], "additions": [match.name],
-        }]
+        meal = min(free, key=lambda m: sum(f["protein_g"] for f in m["foods"]))
+        scale = min_g / match.grams
+        options.append((match.taco_id not in preferred_ids, {
+            "meal_id": meal["id"], "max_g": float(max_g),
+            "food": {
+                "name": match.name, "calories": match.calories * scale, "protein_g": match.protein_g * scale,
+                "carbs_g": match.carbs_g * scale, "fat_g": match.fat_g * scale,
+                "grams": float(min_g), "quantity": f"{min_g}g",
+            },
+        }))
+    # despensa e favoritos primeiro, o resto na ordem da lista
+    return [option for _, option in sorted(options, key=lambda o: o[0])]
+
+
+def _close_with_additions(result: dict, user: CurrentUser, original_meals: list[dict] | None) -> None:
+    """Se o dia ainda está fora da tolerância, fecha recalculando tudo, com
+    alimento novo quando só quantidade não basta (ver diet_engine.close_day)."""
+    if not result.get("can_top_up"):
         return
+    tolerance = diet_engine.calorie_tolerance(result["targets"]["calories"])
+    if (
+        abs(result.get("remaining_calories") or 0) <= tolerance
+        and abs(result.get("remaining_protein_g") or 0) <= diet_engine.MACRO_TOLERANCE_G
+        and abs(result.get("remaining_fat_g") or 0) <= diet_engine.MACRO_TOLERANCE_G
+    ):
+        return
+    diet_engine.close_day(result, original_meals, _addition_options(result, user))

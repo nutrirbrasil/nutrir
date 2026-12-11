@@ -186,7 +186,7 @@ def test_day_topup_blocked_by_allergy(client, fake_day_plan, monkeypatch):
     # Este teste é sobre a barreira de alergia na sugestão da IA; o passo
     # determinístico de proteína (limiar zero aqui) adicionaria frango e
     # apareceria em topup_applied de forma legítima.
-    monkeypatch.setattr(day_topup, "_try_protein_fallback", lambda *a, **k: None)
+    monkeypatch.setattr(day_topup, "_close_with_additions", lambda *a, **k: None)
     monkeypatch.setattr(repository, "get_preferences", lambda user: {
         "pantry": [], "allergies": ["amendoim"], "dislikes": [], "likes": [], "notes": "",
     })

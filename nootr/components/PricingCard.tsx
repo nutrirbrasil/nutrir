@@ -11,15 +11,6 @@ const CYCLES: { id: BillingCycle; label: string }[] = [
   { id: "mensal", label: "Mensal" },
 ];
 
-/** Hoje em "dd/mm", no horário do Brasil. */
-function today(): string {
-  return new Intl.DateTimeFormat("pt-BR", {
-    timeZone: "America/Sao_Paulo",
-    day: "2-digit",
-    month: "2-digit",
-  }).format(new Date());
-}
-
 /**
  * A assinatura do Nootr num cartão só: o preço (com a chave Anual/Mensal) num
  * painel claro e, com `bonus` (quem ainda vai assinar), o bônus no escuro. No
@@ -86,14 +77,7 @@ export function PricingCard({
 
       {bonus && (
         <div className="flex flex-col justify-center p-6 sm:p-8 md:order-1">
-          <h3 className="font-display text-2xl leading-tight text-nootr-white">Bônus por tempo limitado</h3>
-          <p className="mt-1.5 text-sm text-nootr-muted">
-            Assine até dia{" "}
-            {/* O servidor e o navegador podem estar em dias diferentes na virada. */}
-            <span className="font-semibold text-nootr-orangeSoft" suppressHydrationWarning>
-              {today()}
-            </span>
-          </p>
+          <h3 className="font-display text-2xl leading-tight text-nootr-white">Bônus incluídos</h3>
           <ul className="mt-5 space-y-3">
             {PLAN_BONUS.map((item) => (
               <li

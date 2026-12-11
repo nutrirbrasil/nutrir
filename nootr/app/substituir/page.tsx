@@ -17,6 +17,8 @@ function SubstituirContent({ token }: { token: string }) {
   // faz sentido como sugestão de "não comi X", ver NooChat.buildSuggestions.
   const [originalMeals, setOriginalMeals] = useState<Meal[]>([]);
   const [loading, setLoading] = useState(true);
+  // Só quando o servidor confirma: falha ao carregar não é "sem dieta".
+  const [noDiet, setNoDiet] = useState(false);
   const [preloaded, setPreloaded] = useState<{ token: string; conversation: NooConversation }>();
 
   const manualRef = useRef<HTMLDivElement>(null);
@@ -34,6 +36,7 @@ function SubstituirContent({ token }: { token: string }) {
       nootrApi
         .getTodayDiet(token)
         .then((data) => {
+          setNoDiet(data.needs_setup);
           setMeals(data.diet?.meals ?? []);
           setOriginalMeals(data.original_diet?.meals ?? data.diet?.meals ?? []);
         })
@@ -78,6 +81,7 @@ function SubstituirContent({ token }: { token: string }) {
           meals={originalMeals}
           currentMeals={meals}
           usageVersion={manualUses}
+          noDiet={noDiet}
         />
 
         <div ref={manualRef} className="scroll-mt-24">

@@ -408,6 +408,129 @@ def _audio_post(client, content_type="audio/webm;codecs=opus", data=b"fake-audio
     return client.post("/nootr/noo/audio", files={"file": ("audio.webm", data, content_type)})
 
 
+def _answer(monkeypatch, reply, changes):
+    from backend.app.services import ai
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {"reply": reply, "changes": changes, "already_eaten": []})
+
+
+def test_pending_quantity_never_claims_something_changed(client, monkeypatch, day_plan):
+    meal = day_plan["meals"][0]["name"]
+    _answer(monkeypatch, "Troquei o seu café. Quanto de hambúrguer?", [{
+        "meal": meal, "time": "", "skipped": [], "added": [{"name": "hambúrguer", "quantity": "", "grams": None}],
+    }])
+    reply = client.post("/nootr/noo", json={"text": "comi hambúrguer no café"}).json()["reply"]
+    assert "Troquei" not in reply
+    assert "hambúrguer" in reply and "não alterei nada" in reply.lower()
+
+
+def test_unknown_food_alone_does_not_say_it_was_registered(client, monkeypatch, day_plan):
+    from backend.app.services import ai
+    monkeypatch.setattr(ai, "estimate_unknown_food", lambda name: None)
+    meal = day_plan["meals"][0]["name"]
+    _answer(monkeypatch, "Registrei o xurupito no seu café.", [{
+        "meal": meal, "time": "", "skipped": [], "added": [{"name": "xurupito", "quantity": "100g", "grams": 100}],
+    }])
+    reply = client.post("/nootr/noo", json={"text": "comi 100g de xurupito no café"}).json()["reply"]
+    assert reply.startswith("Ainda não mudei")
+
+
+def test_unknown_measure_uses_the_weight_the_ai_converted(client, monkeypatch, day_plan):
+    meal = day_plan["meals"][0]["name"]
+    _answer(monkeypatch, "Ok.", [{
+        "meal": meal, "time": "", "skipped": [],
+        "added": [{"name": "azeite de oliva", "quantity": "um bocadinho", "grams": 4}],
+    }])
+    body = client.post("/nootr/noo", json={"text": "pus um bocadinho de azeite de oliva a mais no café"}).json()
+    foods = [f for m in body["day"]["meals"] for f in m["foods"] if "Azeite" in f["name"]]
+    assert foods and foods[0]["grams"] == 4
+
+
+def test_declared_quantity_survives_later_turns(client, monkeypatch, day_plan):
+    """O que a pessoa disse que vai comer não encolhe quando ela muda outra
+    refeição depois."""
+    from backend.app.services import repository
+    monkeypatch.setattr(
+        repository, "update_day_plan_meals",
+        lambda user, dp_id, meals, previous_meals=None: day_plan.update(meals=meals) or {"meals": meals},
+    )
+    first, second = day_plan["meals"][0], day_plan["meals"][1]
+    _answer(monkeypatch, "Ok.", [{
+        "meal": first["name"], "time": "", "skipped": [f["name"] for f in first["foods"]],
+        "added": [{"name": "arroz branco cozido", "quantity": "400g", "grams": 400}],
+    }])
+    assert client.post("/nootr/noo", json={"text": "comi 400g de arroz no café"}).status_code == 200
+    _answer(monkeypatch, "Ok.", [{
+        "meal": second["name"], "time": "", "skipped": [],
+        "added": [{"name": "pizza", "quantity": "3 fatias", "grams": 300}],
+    }])
+    assert client.post("/nootr/noo", json={"text": "comi 3 fatias de pizza a mais no almoço"}).status_code == 200
+    rice = next(f for m in day_plan["meals"] if m["id"] == first["id"] for f in m["foods"])
+    assert rice["grams"] == 400
+
+
+def test_restore_brings_back_the_planned_meal(client, monkeypatch, day_plan):
+    import copy
+    from backend.app.services import repository
+    day_plan["original_meals"] = copy.deepcopy(day_plan["meals"])
+    monkeypatch.setattr(
+        repository, "update_day_plan_meals",
+        lambda user, dp_id, meals, previous_meals=None: day_plan.update(meals=meals) or {"meals": meals},
+    )
+    meal = day_plan["meals"][1]
+    planned = {f["name"]: f["grams"] for f in meal["foods"]}
+    _answer(monkeypatch, "Ok.", [{
+        "meal": meal["name"], "time": "", "skipped": list(planned),
+        "added": [{"name": "pizza", "quantity": "2 fatias", "grams": 200}],
+    }])
+    client.post("/nootr/noo", json={"text": "comi 2 fatias de pizza no lugar do almoço"})
+    _answer(monkeypatch, "Voltei ao planejado.", [{
+        "meal": meal["name"], "time": "", "skipped": [], "added": [], "restore": True,
+    }])
+    client.post("/nootr/noo", json={"text": "desfaz o almoço"})
+    now = next(m for m in day_plan["meals"] if m["id"] == meal["id"])
+    assert {f["name"]: f["grams"] for f in now["foods"]} == planned
+
+
+def test_correction_replaces_the_previous_extra(client, monkeypatch, day_plan):
+    """"Foram só 2 a mais" soma sobre o planejado, não apaga o planejado."""
+    import copy
+    from backend.app.services import repository
+    day_plan["original_meals"] = copy.deepcopy(day_plan["meals"])
+    monkeypatch.setattr(
+        repository, "update_day_plan_meals",
+        lambda user, dp_id, meals, previous_meals=None: day_plan.update(meals=meals) or {"meals": meals},
+    )
+    meal = day_plan["meals"][1]
+    name = meal["foods"][0]["name"]
+    planned = meal["foods"][0]["grams"]
+
+    def add(grams, restore):
+        _answer(monkeypatch, "Ok.", [{
+            "meal": meal["name"], "time": "", "skipped": [], "restore": restore,
+            "added": [{"name": name, "quantity": f"{grams}g", "grams": grams}],
+        }])
+
+    add(100, False)
+    client.post("/nootr/noo", json={"text": "comi 100g a mais no almoço"})
+    add(40, True)
+    client.post("/nootr/noo", json={"text": "errei, foram só 40g a mais"})
+    now = next(m for m in day_plan["meals"] if m["id"] == meal["id"])
+    assert next(f for f in now["foods"] if f["name"] == name)["grams"] == planned + 40
+
+
+def test_allergen_the_person_ate_is_registered_with_a_warning(client, monkeypatch, day_plan):
+    from backend.app.services import repository
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": ["Amendoim"]})
+    meal = day_plan["meals"][0]["name"]
+    _answer(monkeypatch, "Anotado.", [{
+        "meal": meal, "time": "", "skipped": [], "added": [{"name": "paçoca", "quantity": "30g", "grams": 30}],
+    }])
+    body = client.post("/nootr/noo", json={"text": "comi 30g de paçoca a mais no café"}).json()
+    assert "alergia" in body["reply"]
+    assert any("ocao" in food_matcher.normalize(f["name"]) or "acoca" in food_matcher.normalize(f["name"])
+               for m in body["day"]["meals"] for f in m["foods"])
+
+
 def test_unresolved_food_blocks_only_its_own_meal_not_others(client, monkeypatch, day_plan):
     # Café da manhã (troca com quantidades certas) deve aplicar normal; o
     # Almoço (item não reconhecido) fica intocado até cadastrar, mas isso não
@@ -848,37 +971,38 @@ def _fallback_result(day_plan, protein_gap: float, calorie_gap: float = 0.0) -> 
 _USER = CurrentUser(id="u1", email="t@t.com", token="tok")
 
 
-def test_protein_fallback_adds_a_protein_food_when_the_gap_stays_open(client, day_plan):
+def test_closing_covers_a_protein_gap_without_leaving_calories_or_fat_off(client, day_plan):
     # Achado ao vivo: pizza no lugar do jantar deixou 14g de proteina faltando
     # e a IA do ajuste extra so sugeriu abacate. O passo deterministico fecha.
     from backend.app.services import day_topup
 
     result = _fallback_result(day_plan, protein_gap=20.0, calorie_gap=150.0)
-    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
-    assert result["remaining_protein_g"] < 10
-    added = result["topup_applied"][0]["additions"][0].lower()
-    assert any(k in added for k in ("frango", "ovo", "iogurte", "atum", "queijo"))
+    day_topup._close_with_additions(result, _USER, day_plan["original_meals"])
+    assert abs(result["remaining_protein_g"]) <= 2
+    assert abs(result["remaining_calories"]) <= 10
+    assert abs(result["remaining_fat_g"]) <= 2
 
 
-def test_protein_fallback_does_nothing_for_a_small_gap(client, day_plan):
+def test_closing_does_nothing_inside_the_tolerance(client, day_plan):
     from backend.app.services import day_topup
 
-    result = _fallback_result(day_plan, protein_gap=6.0)
-    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
+    result = _fallback_result(day_plan, protein_gap=2.0)
+    before = result["adjusted_meals"]
+    day_topup._close_with_additions(result, _USER, day_plan["original_meals"])
+    assert result["adjusted_meals"] == before
     assert "topup_applied" not in result
-    assert result["remaining_protein_g"] == 6.0
 
 
-def test_protein_fallback_respects_allergies(client, day_plan, monkeypatch):
+def test_closing_a_protein_gap_respects_allergies(client, day_plan, monkeypatch):
     from backend.app.services import day_topup
 
     monkeypatch.setattr(repository, "get_preferences", lambda user: {
         "allergies": ["frango"], "dislikes": [], "likes": [], "pantry": [], "notes": "",
     })
     result = _fallback_result(day_plan, protein_gap=20.0, calorie_gap=150.0)
-    day_topup._try_protein_fallback(result, _USER, day_plan["original_meals"])
+    day_topup._close_with_additions(result, _USER, day_plan["original_meals"])
     added = [a.lower() for t in result.get("topup_applied", []) for a in t["additions"]]
-    assert added and not any("frango" in a for a in added)
+    assert not any("frango" in a for a in added)
 
 
 def _ovo_total_after(client, monkeypatch, text: str) -> float:

@@ -125,6 +125,7 @@ def _targets_for(profile: dict | None, day_plan: dict) -> dict:
 def _resolve_added(
     items: list[dict], prefs: dict, country: str, text_norm_history: str, unresolved: list[str],
     blocked_allergens: list[str] | None = None,
+    allergy_warnings: list[str] | None = None,
 ) -> list[dict]:
     """Casa os alimentos que o Noo propôs com a TACO.
 
@@ -224,7 +225,18 @@ def _resolve_added(
             if blocked_allergens is not None:
                 blocked_allergens.append(match.name)
             continue
-        grams = parse_portion(item["quantity"], food_hint=item["name"]) or match.grams or 100.0
+        # Registrado porque foi ela quem citou, mas o aviso não pode depender
+        # de a IA lembrar de fazê-lo.
+        if allergy_warnings is not None and food_matcher.matches_allergen(f"{match.name} {item['name']}", allergies):
+            allergy_warnings.append(match.name)
+        # Medida caseira das nossas tabelas primeiro; senão, o peso que a IA
+        # calculou pra quantidade dita. O padrão do alimento (150g na TACO) só
+        # sobra se nenhum dos dois existir: sem isso "1 fio de azeite" virava
+        # 150g e "2 long necks" contava uma lata só.
+        grams = (
+            parse_portion(item["quantity"], food_hint=item["name"])
+            or item.get("grams") or match.grams or 100.0
+        )
         label = item["quantity"][:60] or None
         if match.taco_id is not None:
             resolved = resolve_food(FoodIn(taco_id=match.taco_id, grams=grams, quantity_label=label))
@@ -247,7 +259,15 @@ def _resolve_added(
     return out
 
 
+# Frases em que a IA diz que JÁ mexeu no dia (texto sem acento).
+_CLAIMS_DONE = re.compile(
+    r"\b(troquei|retirei|tirei|removi|adicionei|inclui|registrei|ajustei|reajustei|reduzi|aumentei|"
+    r"substitui|recalculei|anotei|criei)\b"
+)
+
 _ONLY_WORD = re.compile(r"(?<![a-z])(apenas|so|somente)(?![a-z])")
+# "só mais um", "só 2 a mais": é acréscimo, não o total da refeição.
+_EXTRA_WORDS = re.compile(r"(?<![a-z])(a mais|mais (um|uma|\d))")
 
 
 def _day_gap_note(result: dict) -> str | None:
@@ -265,8 +285,9 @@ def _day_gap_note(result: dict) -> str | None:
             parts.append(f"{abs(round(gap))}g de {label} {'abaixo' if gap > 0 else 'acima'} da meta")
     if not parts:
         return None
+    listed = parts[0] if len(parts) == 1 else f"{', '.join(parts[:-1])} e {parts[-1]}"
     return (
-        f"Só um aviso: com essa mudança o dia fechou {' e '.join(parts)}. "
+        f"Só um aviso: com essa mudança o dia fechou {listed}. "
         f"Não consegui compensar tudo com o que ainda resta do dia."
     )
 
@@ -467,11 +488,16 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     text_norm_history = food_matcher.normalize(
         " ".join(m["text"] for m in history if m["role"] == "user")
     )
+    user_texts = [m["text"] for m in history if m["role"] == "user"]
+    only_scope = text_norm
+    if len(text_norm.split()) <= 4 and len(user_texts) > 1:
+        only_scope = f"{food_matcher.normalize(user_texts[-2])} {text_norm}"
     changes: list[dict] = []
     unresolved_foods: list[str] = []
     unresolved_meal_names: list[str] = []
     unmatched_skipped: list[tuple[str, list[str]]] = []  # (refeição, nomes que não casaram com nada)
     blocked_allergen_foods: list[str] = []
+    eaten_allergen_foods: list[str] = []  # citados por ela, registrados com aviso
     # Rede de segurança determinística pra regra 12 do prompt: se QUALQUER
     # refeição desta mensagem tem um item de "added" sem quantidade, a
     # mensagem INTEIRA fica pendente, nenhuma refeição é aplicada ainda,
@@ -496,7 +522,7 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     ambiguous_addition: dict | None = None  # {"meal_name", "food_names"} da 1ª refeição ambígua encontrada
     if not has_pending_quantity and not _disambiguates_addition_vs_replacement(text_norm):
         for change in answer["changes"]:
-            if change["skipped"] or not change["added"]:
+            if change.get("restore") or change["skipped"] or not change["added"]:
                 continue
             meal = find_meal(change["meal"])
             if meal is None or not meal["foods"]:
@@ -531,7 +557,18 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             if not change["added"]:
                 continue
             meal = new_meal(change["meal"], change.get("time") or "")
-        skipped_names, not_found = _match_skipped(meal["foods"], change["skipped"])
+        # Desfazer ou corrigir: parte do que estava na dieta do dia, sem
+        # depender da IA lembrar o que havia na refeição.
+        original = next(
+            (m["foods"] for m in day_plan.get("original_meals") or [] if m["id"] == meal["id"]), None,
+        )
+        restore = bool(change.get("restore")) and original is not None
+        planned_foods = original if restore else meal["foods"]
+        skipped_names, not_found = _match_skipped(planned_foods, change["skipped"])
+        if restore and not_found:
+            # O que ela quer tirar pode ser justamente o que entrou depois e
+            # já some ao voltar pra refeição original.
+            _, not_found = _match_skipped(meal["foods"], not_found)
         if not_found:
             unmatched_skipped.append((meal["name"], not_found))
         # Rede de segurança determinística: uma refeição sendo esvaziada por
@@ -541,19 +578,20 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         # zerados numa mensagem que só falava de café e almoço), o motor
         # determinístico reajusta quantidade de refeição não tocada sozinho,
         # não precisa (e não pode) vir vazia da IA sem menção nenhuma.
-        empties_meal = skipped_names and len(skipped_names) == len(meal["foods"]) and not change["added"]
+        empties_meal = skipped_names and len(skipped_names) == len(planned_foods) and not change["added"]
         meal_words = [w for w in food_matcher.normalize(meal["name"]).split() if len(w) > 3]
         meal_mentioned = any(w in text_norm for w in meal_words)
         if empties_meal and not meal_mentioned:
             continue
         # Defesa: um change sem skipped nem added não pede nada de verdade
         # (não deve vir da IA assim, mas não custa não tocar a refeição à toa).
-        had_intent = bool(change["skipped"]) or bool(change["added"])
+        had_intent = restore or bool(change["skipped"]) or bool(change["added"])
         if not had_intent:
             continue
         before_unresolved = len(unresolved_foods)
         new_foods = _resolve_added(
             change["added"], prefs, country, text_norm_history, unresolved_foods, blocked_allergen_foods,
+            eaten_allergen_foods,
         )
         if len(unresolved_foods) > before_unresolved:
             # Mesma lógica atômica da quantidade vazia: um alimento que nem a
@@ -571,15 +609,20 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         # IA devolvendo "leite 120ml" só em `added`, o dia ficava com 320ml.
         # Quando a pessoa diz "apenas/só/somente", um alimento planejado que
         # ela cita de novo é SUBSTITUÍDO pelo que ela disse que comeu.
-        if _ONLY_WORD.search(text_norm_history):
+        # Vale só pra mensagem atual (ou pra anterior, quando esta é só a
+        # resposta curta de quantidade): um "só" dito de manhã não pode trocar
+        # o que ela acrescentar à noite. Na correção ("foram só 2 a mais") a
+        # IA já diz o que sai, em relação à refeição original.
+        if not restore and _ONLY_WORD.search(only_scope) and not _EXTRA_WORDS.search(only_scope):
             for new_food in new_foods:
-                for planned in meal["foods"]:
+                for planned in planned_foods:
                     if planned["name"] == new_food["name"] and planned["name"] not in skipped_names:
                         skipped_names.append(planned["name"])
         changes.append({
             "meal_id": meal["id"],
             "skipped_names": skipped_names,
             "new_foods": new_foods,
+            **({"restore": True, "base_foods": [dict(f) for f in planned_foods]} if restore else {}),
         })
 
     # O que a IA entendeu NESTA mensagem some no conhecimento acumulado (nunca
@@ -622,6 +665,13 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     # explícito que essa parte específica NÃO aconteceu ainda, pra não soar
     # como um lembrete secundário enquanto o resto já mudou.
     reply = answer["reply"]
+    # Com quantidade pendente NADA é aplicado, mas a IA às vezes responde
+    # "retirei o pão... quanto de hambúrguer?". A tela contradiria o texto.
+    if has_pending_quantity and _CLAIMS_DONE.search(food_matcher.normalize(reply)):
+        pending = ", ".join(dict.fromkeys(
+            a["name"] for change in answer["changes"] for a in change["added"] if not a["quantity"].strip()
+        ))
+        reply = f"Antes de mexer no seu dia, me diga: quanto você comeu de {pending}? Ainda não alterei nada."
     if ambiguous_addition:
         # A `reply` da IA foi gerada sem saber do valor calórico real (ela não
         # recebe números de macro no prompt, só nomes/quantidades), então
@@ -640,6 +690,9 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         meal_names = ", ".join(dict.fromkeys(unresolved_meal_names))
         foods_plural = len(set(unresolved_foods)) > 1
         meals_plural = len(set(unresolved_meal_names)) > 1
+        # Se nada entrou, o texto da IA ("registrei o...") é falso por inteiro.
+        if not changes:
+            reply = ""
         reply += (
             f"\n\nAinda não mudei {'as refeições' if meals_plural else 'a refeição'} de {meal_names} "
             f"porque não conheço {'esses alimentos' if foods_plural else 'esse alimento'} ({food_names}). "
@@ -674,6 +727,13 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             f"porque {'batem' if plural else 'bate'} com uma alergia, intolerância ou aversão sua cadastrada."
         )
 
+    if eaten_allergen_foods and result is not None:
+        names = ", ".join(dict.fromkeys(eaten_allergen_foods))
+        reply += (
+            f"\n\nAtenção: {names} está na sua lista de alergias e intolerâncias. "
+            f"Registrei porque você informou."
+        )
+
     # A `reply` da IA sai ANTES do motor rodar, então costuma prometer "mantive
     # suas metas" mesmo quando, depois do rebalanceamento e do ajuste extra, o
     # dia ainda fechou fora (ex: almoço inteiro pulado, sem refeição suficiente
@@ -690,9 +750,24 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
                 f"\n\nPra fechar calorias, proteína e gordura dentro da meta, também tirei: {items}. "
                 f"Se preferir outro ajuste, me diga."
             )
+        reshaped = []
+        for change in changes:
+            if not change.get("restore") or change["skipped_names"] or change["new_foods"]:
+                continue
+            planned = {f["name"]: f.get("grams") for f in change["base_foods"]}
+            for meal in result["adjusted_meals"]:
+                if meal["id"] == change["meal_id"] and {f["name"]: f.get("grams") for f in meal["foods"]} != planned:
+                    reshaped.append(meal["name"])
+        if reshaped:
+            reply += (
+                f"\n\n{', '.join(reshaped)}: voltei os alimentos planejados, com porções ajustadas "
+                f"pra compensar o resto do seu dia."
+            )
         gap_note = _day_gap_note(result)
         if gap_note:
             reply += f"\n\n{gap_note}"
+
+    reply = reply.strip()
 
     # O snapshot do dia é guardado junto da resposta pra conversa reabrir
     # mostrando exatamente o que a pessoa viu quando o ajuste foi feito.
