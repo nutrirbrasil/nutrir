@@ -1,9 +1,12 @@
 "use client";
 
 import Link from "next/link";
+import { useEffect, useState } from "react";
 import { buildPerfilUrl } from "@/lib/auth-next";
 import { whatsappContactUrl } from "@/lib/legal";
 import { useProfile } from "@/lib/profile-context";
+
+const REVIEWED_KEY = "nutrir-premio-avaliou";
 
 const WHATSAPP_MESSAGE = "Olá, já avaliei vocês no google, gostaria de saber mais sobre o prêmio.";
 
@@ -21,6 +24,28 @@ function StepNumber({ n, done }: { n: number; done?: boolean }) {
 
 export default function PremioPage() {
   const { isLoggedIn, authLoading } = useProfile();
+  const [reviewClicked, setReviewClicked] = useState(false);
+
+  useEffect(() => {
+    try {
+      if (localStorage.getItem(REVIEWED_KEY) === "1") setReviewClicked(true);
+    } catch {
+      /* sem armazenamento, o check vale só até recarregar a página */
+    }
+  }, []);
+
+  function handleReviewClick() {
+    setReviewClicked(true);
+    try {
+      localStorage.setItem(REVIEWED_KEY, "1");
+    } catch {
+      /* ignora */
+    }
+  }
+
+  const loginDone = !authLoading && isLoggedIn;
+  const showReview = loginDone;
+  const showWhatsapp = loginDone && reviewClicked;
 
   return (
     <div className="mx-auto max-w-xl px-4 py-10 md:py-16">
@@ -38,7 +63,7 @@ export default function PremioPage() {
 
         <ol className="space-y-5">
           <li className="flex gap-4">
-            <StepNumber n={1} done={!authLoading && isLoggedIn} />
+            <StepNumber n={1} done={loginDone} />
             <div className="space-y-2">
               <p className="font-semibold text-nutrir-ink">Entre na sua conta Nutrir</p>
               <p className="text-sm text-nutrir-ink/70">
@@ -57,19 +82,28 @@ export default function PremioPage() {
             </div>
           </li>
 
+          {showReview && (
           <li className="flex gap-4">
-            <StepNumber n={2} />
+            <StepNumber n={2} done={reviewClicked} />
             <div className="space-y-2">
               <p className="font-semibold text-nutrir-ink">Avalie a Nutrir no Google</p>
               <p className="text-sm text-nutrir-ink/70">
                 Leva menos de um minuto e ajuda muito a gente.
               </p>
-              <a href="/review" target="_blank" rel="noopener noreferrer" className="btn-primary inline-block text-center">
-                Avaliar no Google
+              <a
+                href="/review"
+                target="_blank"
+                rel="noopener noreferrer"
+                onClick={handleReviewClick}
+                className="btn-primary inline-block text-center"
+              >
+                {reviewClicked ? "Abrir avaliação de novo" : "Avaliar no Google"}
               </a>
             </div>
           </li>
+          )}
 
+          {showWhatsapp && (
           <li className="flex gap-4">
             <StepNumber n={3} />
             <div className="space-y-2">
@@ -87,6 +121,7 @@ export default function PremioPage() {
               </a>
             </div>
           </li>
+          )}
         </ol>
 
         <p className="text-center text-xs text-nutrir-ink/60">
