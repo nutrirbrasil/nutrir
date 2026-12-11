@@ -71,7 +71,7 @@ export default function AdminCuponsPage() {
                     : coupon.flatPerComboCents
                     ? `${formatPrice(coupon.flatPerComboCents)} de desconto por combo`
                     : coupon.freeJuiceItemId
-                    ? "1 suco de laranja (P) grátis"
+                    ? "Brinde: 1 suco de laranja (P) grátis"
                     : `${coupon.percent}% de desconto`}
                 </span>
               </div>

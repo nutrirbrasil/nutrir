@@ -18,6 +18,8 @@ export interface OrderItem {
   addon_ids?: string[];
   /** Total de marmitas dentro de um kit/combo (ex.: 28), usado pra exigir 3 dias de antecedência em combos grandes. Não se aplica a itens avulsos. */
   meal_count?: number;
+  /** Brinde de cupom (ex.: suco do PREMIO), preço 0. Nunca confiado do cliente: o servidor descarta e recria (ver buildGiftJuiceItem). */
+  gift?: boolean;
 }
 
 export type PaymentMethod = "pix" | "card" | "local_cash" | "local_card" | "local";

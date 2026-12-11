@@ -17,7 +17,8 @@ import { getRequiredLeadDays } from "@/lib/order-lead-time";
 import {
   computeOrderPricing,
   getChargedItems,
-  hasFreeJuiceInCart,
+  buildGiftJuiceItem,
+  stripGiftItems,
   validateCatalogItemPrice,
 } from "@/lib/order-pricing";
 import {
@@ -139,6 +140,9 @@ export async function POST(request: Request) {
   const authEmail = authUser.email;
   const authPhone = authUser.phone;
 
+  // Itens de brinde nunca vêm do cliente: descarta qualquer um enviado e recria só se o cupom der direito.
+  body.items = stripGiftItems(body.items ?? []);
+
   const fulfillment_type: FulfillmentType = body.fulfillment_type === "delivery" ? "delivery" : "pickup";
 
   // Antecedência mínima exigida pela sacola (combos grandes pedem 3 dias em vez de 2),
@@ -199,11 +203,10 @@ export async function POST(request: Request) {
       if (restrictionError) {
         return NextResponse.json({ error: restrictionError }, { status: 400 });
       }
-      if (coupon.freeJuiceItemId && !hasFreeJuiceInCart(body.items ?? [], coupon.freeJuiceItemId)) {
-        return NextResponse.json(
-          { error: "Adicione 1 suco de laranja ao carrinho para usar o cupom PREMIO." },
-          { status: 400 }
-        );
+      // Brinde do cupom (ex.: suco do PREMIO): entra no pedido com preço 0, criado aqui no servidor.
+      if (coupon.freeJuiceItemId) {
+        const gift = buildGiftJuiceItem(coupon.freeJuiceItemId);
+        if (gift) body.items = [...body.items, gift];
       }
     }
   }

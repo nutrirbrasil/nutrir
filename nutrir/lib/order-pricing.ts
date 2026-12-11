@@ -3,7 +3,7 @@ import { getComboCardTotalCents } from "./combo-builder-data";
 import { getKitContentLines } from "./kit-contents-data";
 import { KIT_PRODUCTS, MENU_SECTIONS, type MarmitaSize } from "./menu-data";
 import { getBebidaById } from "./bebida-data";
-import { getJuiceCatalogPricing, type JuiceSize } from "./juice-data";
+import { getJuiceById, getJuiceCatalogPricing, type JuiceSize } from "./juice-data";
 import { isCardPayment, isCashDiscountPayment, normalizePaymentMethod } from "./payment-utils";
 import { getPratoDoDia, pratoDoDiaPercentForRank } from "./pratododia";
 import type { OrderItem, PaymentMethod } from "./types";
@@ -47,6 +47,7 @@ function parseKitMenuId(menuId: string | null | undefined) {
 
 /** Preço de referência (valor "De" / cartão). */
 export function getItemListPriceCents(item: OrderItem): number {
+  if (item.gift) return 0;
   const addons = getItemAddonsCents(item);
 
   if (item.section_id === "combo" || item.item_id === "combo-build") {
@@ -182,20 +183,24 @@ export function computeFlatPerComboDiscountCents(items: OrderItem[], perComboCen
   }, 0);
 }
 
-/** Cupom de brinde: 1 suco (P) grátis. O cliente precisa ter o suco no carrinho; se pediu o G, só o valor do P é abatido. */
-export function hasFreeJuiceInCart(items: OrderItem[], juiceItemId: string): boolean {
-  return items.some((i) => i.section_id === "suco" && i.item_id === juiceItemId && i.quantity > 0);
+/** Item de brinde de um cupom (suco P, preço 0). Criado só pelo servidor e pelo preview do checkout, nunca aceito do cliente. */
+export function buildGiftJuiceItem(juiceItemId: string): OrderItem | null {
+  const juice = getJuiceById(juiceItemId);
+  if (!juice) return null;
+  return {
+    menu_id: `${juice.id}-P-brinde`,
+    item_id: juice.id,
+    section_id: "suco",
+    size: "P",
+    name: `${juice.name} (P), brinde`,
+    quantity: 1,
+    price_cents: 0,
+    gift: true,
+  };
 }
 
-export function computeFreeJuiceDiscountCents(
-  items: OrderItem[],
-  juiceItemId: string,
-  useCardPrice: boolean
-): number {
-  if (!hasFreeJuiceInCart(items, juiceItemId)) return 0;
-  const pricing = getJuiceCatalogPricing(juiceItemId, "P");
-  if (!pricing) return 0;
-  return useCardPrice ? pricing.card_cents : pricing.cash_cents;
+export function stripGiftItems(items: OrderItem[]): OrderItem[] {
+  return items.filter((item) => !item.gift);
 }
 
 /** R$1 de desconto no frete a cada R$20 do subtotal (arredondado pra baixo por faixa de R$20 cheia). */
@@ -312,8 +317,6 @@ export function computeOrderPricing(
         ? computePratoDoDiaDiscountCents(items, method)
         : coupon.flatPerComboCents
         ? Math.min(computeFlatPerComboDiscountCents(items, coupon.flatPerComboCents), listTotal)
-        : coupon.freeJuiceItemId
-        ? Math.min(computeFreeJuiceDiscountCents(items, coupon.freeJuiceItemId, true), listTotal)
         : computeCouponDiscountCents(listTotal, coupon)
       : 0;
     const couponDiscount = itemCouponDiscount + deliveryDiscount;
@@ -352,8 +355,6 @@ export function computeOrderPricing(
       ? computePratoDoDiaDiscountCents(items, method)
       : coupon.flatPerComboCents
       ? Math.min(computeFlatPerComboDiscountCents(items, coupon.flatPerComboCents), cashTotal)
-      : coupon.freeJuiceItemId
-      ? Math.min(computeFreeJuiceDiscountCents(items, coupon.freeJuiceItemId, false), cashTotal)
       : computeCouponDiscountCents(cashTotal, coupon)
     : 0;
   const couponDiscount = itemCouponDiscount + deliveryDiscount;
@@ -492,6 +493,7 @@ export function restoreBaseOrderItems(
 }
 
 function restoreBaseOrderItem(item: OrderItem, from: PaymentMethod): OrderItem {
+  if (item.gift) return item;
   const addons = getItemAddonsCents(item);
   const charged = item.price_cents;
 

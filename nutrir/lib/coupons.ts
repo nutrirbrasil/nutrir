@@ -18,7 +18,7 @@ export interface CouponDefinition {
   oncePerCustomer?: boolean;
   /** Desconto fixo em centavos por combo (kit pronto ou monte seu combo) no pedido, não por marmita nem percentual. */
   flatPerComboCents?: number;
-  /** Desconto de 1 suco grátis (tamanho P) do suco com esse id (ver juice-data.ts). Só vale com o suco no carrinho. */
+  /** Brinde: ao usar o cupom, 1 suco (tamanho P) com esse id entra no pedido com preço 0 (ver buildGiftJuiceItem em order-pricing.ts). */
   freeJuiceItemId?: string;
 }
 

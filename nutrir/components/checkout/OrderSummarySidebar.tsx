@@ -93,7 +93,7 @@ export function OrderSummarySidebar({ draft }: { draft: CheckoutDraft }) {
                   </span>
                 )}
                 <span className="font-semibold text-nutrir-burgundy">
-                  {formatPrice(finalCents)}
+                  {item.gift ? "Grátis" : formatPrice(finalCents)}
                 </span>
               </span>
             </li>

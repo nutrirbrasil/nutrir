@@ -13,8 +13,9 @@ import type { CheckoutDraft } from "@/lib/checkout-draft";
 import { useCheckout } from "@/lib/checkout-context";
 import {
   computeOrderPricing,
+  buildGiftJuiceItem,
   getChargedItems,
-  hasFreeJuiceInCart,
+  stripGiftItems,
 } from "@/lib/order-pricing";
 import {
   isLocalPayment,
@@ -69,6 +70,13 @@ function canReusePendingOrder(
       item.quantity === charged[i].quantity &&
       item.price_cents === charged[i].price_cents
   );
+}
+
+/** Troca o brinde do cupom nos itens do rascunho: tira o antigo e põe o novo (se o cupom der um). */
+function withGiftItem(items: CheckoutDraft["items"], juiceItemId?: string): CheckoutDraft["items"] {
+  const base = stripGiftItems(items);
+  const gift = juiceItemId ? buildGiftJuiceItem(juiceItemId) : null;
+  return gift ? [...base, gift] : base;
 }
 
 export function ReviewStep() {
@@ -317,6 +325,7 @@ export function ReviewStep() {
                     coupon_progressive_day_dish: coupon.progressiveDayDish,
                     coupon_flat_per_combo_cents: coupon.flatPerComboCents,
                     coupon_free_juice_item_id: coupon.freeJuiceItemId,
+                    items: withGiftItem(d.items, coupon.freeJuiceItemId),
                     order_id: undefined,
                   })
                 }
@@ -330,15 +339,11 @@ export function ReviewStep() {
                     coupon_progressive_day_dish: undefined,
                     coupon_flat_per_combo_cents: undefined,
                     coupon_free_juice_item_id: undefined,
+                    items: stripGiftItems(d.items),
                     order_id: undefined,
                   })
                 }
               />
-              {d.coupon_free_juice_item_id && !hasFreeJuiceInCart(d.items, d.coupon_free_juice_item_id) && (
-                <p className="mt-2 text-xs font-medium text-nutrir-burgundy">
-                  Adicione 1 suco de laranja ao carrinho para o cupom {d.coupon_code} valer.
-                </p>
-              )}
             </section>
 
             {isPartner && pointsBalanceCents > 0 && (

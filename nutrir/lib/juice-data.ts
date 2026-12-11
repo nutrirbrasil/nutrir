@@ -104,6 +104,10 @@ const JUICE_BY_ID: Record<string, JuiceOption> = Object.fromEntries(
   JUICE_CATEGORIES.flatMap((c) => c.items).map((j) => [j.id, j])
 );
 
+export function getJuiceById(itemId: string | undefined): JuiceOption | undefined {
+  return itemId ? JUICE_BY_ID[itemId] : undefined;
+}
+
 export function getJuiceCatalogPricing(
   itemId: string | undefined,
   size: JuiceSize | undefined
