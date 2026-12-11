@@ -182,6 +182,22 @@ export function computeFlatPerComboDiscountCents(items: OrderItem[], perComboCen
   }, 0);
 }
 
+/** Cupom de brinde: 1 suco (P) grátis. O cliente precisa ter o suco no carrinho; se pediu o G, só o valor do P é abatido. */
+export function hasFreeJuiceInCart(items: OrderItem[], juiceItemId: string): boolean {
+  return items.some((i) => i.section_id === "suco" && i.item_id === juiceItemId && i.quantity > 0);
+}
+
+export function computeFreeJuiceDiscountCents(
+  items: OrderItem[],
+  juiceItemId: string,
+  useCardPrice: boolean
+): number {
+  if (!hasFreeJuiceInCart(items, juiceItemId)) return 0;
+  const pricing = getJuiceCatalogPricing(juiceItemId, "P");
+  if (!pricing) return 0;
+  return useCardPrice ? pricing.card_cents : pricing.cash_cents;
+}
+
 /** R$1 de desconto no frete a cada R$20 do subtotal (arredondado pra baixo por faixa de R$20 cheia). */
 const SPEND_PER_DISCOUNT_UNIT_CENTS = 2000;
 const DELIVERY_DISCOUNT_UNIT_CENTS = 100;
@@ -296,6 +312,8 @@ export function computeOrderPricing(
         ? computePratoDoDiaDiscountCents(items, method)
         : coupon.flatPerComboCents
         ? Math.min(computeFlatPerComboDiscountCents(items, coupon.flatPerComboCents), listTotal)
+        : coupon.freeJuiceItemId
+        ? Math.min(computeFreeJuiceDiscountCents(items, coupon.freeJuiceItemId, true), listTotal)
         : computeCouponDiscountCents(listTotal, coupon)
       : 0;
     const couponDiscount = itemCouponDiscount + deliveryDiscount;
@@ -334,6 +352,8 @@ export function computeOrderPricing(
       ? computePratoDoDiaDiscountCents(items, method)
       : coupon.flatPerComboCents
       ? Math.min(computeFlatPerComboDiscountCents(items, coupon.flatPerComboCents), cashTotal)
+      : coupon.freeJuiceItemId
+      ? Math.min(computeFreeJuiceDiscountCents(items, coupon.freeJuiceItemId, false), cashTotal)
       : computeCouponDiscountCents(cashTotal, coupon)
     : 0;
   const couponDiscount = itemCouponDiscount + deliveryDiscount;

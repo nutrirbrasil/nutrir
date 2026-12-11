@@ -42,6 +42,7 @@ export function OrderSummarySidebar({ draft }: { draft: CheckoutDraft }) {
           spendBasedFreeDelivery: draft.coupon_spend_based_free_delivery,
           progressiveDayDish: draft.coupon_progressive_day_dish,
           flatPerComboCents: draft.coupon_flat_per_combo_cents,
+          freeJuiceItemId: draft.coupon_free_juice_item_id,
         }
       : null,
     draft.points_redeemed_cents ?? 0

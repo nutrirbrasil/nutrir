@@ -75,5 +75,6 @@ export async function GET(request: Request) {
     spendBasedFreeDelivery: coupon.spendBasedFreeDelivery,
     progressiveDayDish: coupon.progressiveDayDish,
     flatPerComboCents: coupon.flatPerComboCents,
+    freeJuiceItemId: coupon.freeJuiceItemId,
   });
 }

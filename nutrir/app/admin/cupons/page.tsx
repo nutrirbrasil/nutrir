@@ -70,6 +70,8 @@ export default function AdminCuponsPage() {
                     ? "5% a 25% progressivo (prato do dia)"
                     : coupon.flatPerComboCents
                     ? `${formatPrice(coupon.flatPerComboCents)} de desconto por combo`
+                    : coupon.freeJuiceItemId
+                    ? "1 suco de laranja (P) grátis"
                     : `${coupon.percent}% de desconto`}
                 </span>
               </div>

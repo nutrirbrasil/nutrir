@@ -14,6 +14,7 @@ import { useCheckout } from "@/lib/checkout-context";
 import {
   computeOrderPricing,
   getChargedItems,
+  hasFreeJuiceInCart,
 } from "@/lib/order-pricing";
 import {
   isLocalPayment,
@@ -93,6 +94,7 @@ export function ReviewStep() {
         spendBasedFreeDelivery: d.coupon_spend_based_free_delivery,
         progressiveDayDish: d.coupon_progressive_day_dish,
         flatPerComboCents: d.coupon_flat_per_combo_cents,
+        freeJuiceItemId: d.coupon_free_juice_item_id,
       }
     : null;
   const pointsRedeemed = d.points_redeemed_cents ?? 0;
@@ -301,6 +303,7 @@ export function ReviewStep() {
                         spendBasedFreeDelivery: d.coupon_spend_based_free_delivery,
                         progressiveDayDish: d.coupon_progressive_day_dish,
                         flatPerComboCents: d.coupon_flat_per_combo_cents,
+                        freeJuiceItemId: d.coupon_free_juice_item_id,
                       }
                     : null
                 }
@@ -313,6 +316,7 @@ export function ReviewStep() {
                     coupon_spend_based_free_delivery: coupon.spendBasedFreeDelivery,
                     coupon_progressive_day_dish: coupon.progressiveDayDish,
                     coupon_flat_per_combo_cents: coupon.flatPerComboCents,
+                    coupon_free_juice_item_id: coupon.freeJuiceItemId,
                     order_id: undefined,
                   })
                 }
@@ -325,10 +329,16 @@ export function ReviewStep() {
                     coupon_spend_based_free_delivery: undefined,
                     coupon_progressive_day_dish: undefined,
                     coupon_flat_per_combo_cents: undefined,
+                    coupon_free_juice_item_id: undefined,
                     order_id: undefined,
                   })
                 }
               />
+              {d.coupon_free_juice_item_id && !hasFreeJuiceInCart(d.items, d.coupon_free_juice_item_id) && (
+                <p className="mt-2 text-xs font-medium text-nutrir-burgundy">
+                  Adicione 1 suco de laranja ao carrinho para o cupom {d.coupon_code} valer.
+                </p>
+              )}
             </section>
 
             {isPartner && pointsBalanceCents > 0 && (

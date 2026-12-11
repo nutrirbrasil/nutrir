@@ -18,6 +18,8 @@ export interface CouponDefinition {
   oncePerCustomer?: boolean;
   /** Desconto fixo em centavos por combo (kit pronto ou monte seu combo) no pedido, não por marmita nem percentual. */
   flatPerComboCents?: number;
+  /** Desconto de 1 suco grátis (tamanho P) do suco com esse id (ver juice-data.ts). Só vale com o suco no carrinho. */
+  freeJuiceItemId?: string;
 }
 
 // NUTRIPAULA não entra aqui: é um cupom de parceiro de verdade (nutrir_partners,
@@ -29,6 +31,8 @@ const COUPONS: Record<string, CouponDefinition> = {
   ENTREGA: { percent: 0, label: "DESCONTO NO FRETE", spendBasedFreeDelivery: true },
   PRATODODIA: { percent: 0, label: "PRATO DO DIA", progressiveDayDish: true },
   OBRIGADO10: { percent: 10, label: "10% DE DESCONTO", oncePerCustomer: true },
+  // Brinde da sacola (QR code em /premio): 1 suco de laranja P grátis, uma vez por conta.
+  PREMIO: { percent: 0, label: "1 SUCO DE LARANJA GRÁTIS", oncePerCustomer: true, freeJuiceItemId: "suco-laranja" },
 };
 
 /** Lista os cupons fixos (não inclui os de parceiro, que vêm do banco — ver lib/partners.ts). */

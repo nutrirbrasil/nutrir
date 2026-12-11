@@ -28,6 +28,8 @@ export interface CheckoutDraft {
   coupon_progressive_day_dish?: boolean;
   /** Cupons com flatPerComboCents: desconto fixo em centavos por combo no preview do cliente. */
   coupon_flat_per_combo_cents?: number;
+  /** Cupons de brinde de suco (PREMIO): id do suco grátis, pro preview do cliente. */
+  coupon_free_juice_item_id?: string;
   order_id?: string;
   /** Pontos de parceiro a usar como desconto (centavos) — só pra exibição; servidor recalcula/valida. */
   points_redeemed_cents?: number;

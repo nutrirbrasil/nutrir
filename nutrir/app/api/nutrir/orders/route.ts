@@ -14,7 +14,12 @@ import {
 import { isDeliveryDateEligible } from "@/lib/delivery-schedule";
 import { isDayEligible, parseISODate } from "@/lib/pickup-schedule";
 import { getRequiredLeadDays } from "@/lib/order-lead-time";
-import { computeOrderPricing, getChargedItems, validateCatalogItemPrice } from "@/lib/order-pricing";
+import {
+  computeOrderPricing,
+  getChargedItems,
+  hasFreeJuiceInCart,
+  validateCatalogItemPrice,
+} from "@/lib/order-pricing";
 import {
   calcLocalPaymentDeadline,
   isLocalPayment,
@@ -193,6 +198,12 @@ export async function POST(request: Request) {
       });
       if (restrictionError) {
         return NextResponse.json({ error: restrictionError }, { status: 400 });
+      }
+      if (coupon.freeJuiceItemId && !hasFreeJuiceInCart(body.items ?? [], coupon.freeJuiceItemId)) {
+        return NextResponse.json(
+          { error: "Adicione 1 suco de laranja ao carrinho para usar o cupom PREMIO." },
+          { status: 400 }
+        );
       }
     }
   }

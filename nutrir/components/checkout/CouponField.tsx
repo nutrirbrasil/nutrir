@@ -12,6 +12,7 @@ export interface AppliedCoupon {
   spendBasedFreeDelivery?: boolean;
   progressiveDayDish?: boolean;
   flatPerComboCents?: number;
+  freeJuiceItemId?: string;
 }
 
 interface Props {
@@ -54,6 +55,7 @@ export function CouponField({ applied, onApply, onRemove, cpf, token }: Props) {
         spendBasedFreeDelivery?: boolean;
         progressiveDayDish?: boolean;
         flatPerComboCents?: number;
+        freeJuiceItemId?: string;
         error?: string;
       };
 
@@ -72,6 +74,7 @@ export function CouponField({ applied, onApply, onRemove, cpf, token }: Props) {
         spendBasedFreeDelivery: data.spendBasedFreeDelivery,
         progressiveDayDish: data.progressiveDayDish,
         flatPerComboCents: data.flatPerComboCents,
+        freeJuiceItemId: data.freeJuiceItemId,
       });
     } catch {
       setError("Não foi possível conferir o cupom agora. Tente de novo.");
