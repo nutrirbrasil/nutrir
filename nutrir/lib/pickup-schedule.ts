@@ -69,7 +69,7 @@ export function getEarliestSlotStart(now: Date, extraDays = 0): Date {
 }
 
 /** Períodos de folga: sem entrega e sem retirada. Datas inclusivas em AAAA-MM-DD. */
-export const CLOSED_RANGES: { from: string; to: string }[] = [{ from: "2026-12-05", to: "2026-12-14" }];
+export const CLOSED_RANGES: { from: string; to: string }[] = [];
 
 export function isClosedDay(day: Date): boolean {
   const iso = toISODate(day);
