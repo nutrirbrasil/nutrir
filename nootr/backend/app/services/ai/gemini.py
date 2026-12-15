@@ -649,6 +649,42 @@ def suggest_substitutes(
     return [str(x).strip() for x in items if isinstance(items, list) and str(x).strip()][:8]
 
 
+_CEIA_SCHEMA = {
+    "type": "ARRAY",
+    "items": {
+        "type": "OBJECT",
+        "properties": {"name": {"type": "STRING"}, "quantity": {"type": "STRING"}},
+        "required": ["name", "quantity"],
+    },
+}
+
+# Curto de propósito (poucos tokens): a conta fina de calorias é refeita no código.
+_CEIA_PROMPT = """Usando SOMENTE itens desta despensa: {pantry}.
+Monte uma ceia (refeição leve depois do jantar) de 2 a 4 itens que combinem entre si, com cerca de \
+{kcal} kcal, {protein}g de proteína, {carbs}g de carboidrato e {fat}g de gordura. Porção em medida \
+caseira (ex: "1 pote", "2 fatias", "1 colher de sopa").
+Nunca use: {allergies}. Não gosta: {dislikes}. Condições: {notes}.
+Responda só o JSON: lista de {{"name", "quantity"}}."""
+
+
+def suggest_ceia(preferences: dict, kcal: float, protein: float, carbs: float, fat: float) -> list[dict]:
+    prompt = _CEIA_PROMPT.format(
+        pantry=", ".join(preferences.get("pantry") or []),
+        kcal=round(kcal), protein=round(max(protein, 0)), carbs=round(max(carbs, 0)), fat=round(max(fat, 0)),
+        allergies=_restrictions_text(preferences),
+        dislikes=", ".join(preferences.get("dislikes") or []) or "nada",
+        notes=preferences.get("notes") or "nenhuma",
+    )
+    try:
+        items = json.loads(_generate(prompt, _CEIA_SCHEMA))
+    except json.JSONDecodeError as exc:
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
+    return [
+        {"name": str(i.get("name", "")).strip(), "quantity": str(i.get("quantity", "")).strip()}
+        for i in items if isinstance(items, list) and isinstance(i, dict) and str(i.get("name", "")).strip()
+    ][:4]
+
+
 _WILDCARD_SCHEMA = {
     "type": "OBJECT",
     "properties": {"food": {"type": "STRING"}},
@@ -1012,6 +1048,7 @@ verdade foram 3 fatias"). Com true, o app parte da refeição ORIGINAL (que voc�
 "added" a quantidade já corrigida (e em "skipped" o que continua não sendo comido). Nunca remonte a refeição \
 original de cabeça nem copie outra. Nos demais casos, false.
   * Se ela disser a quantidade TOTAL de um alimento que já está planejado naquela refeição ("só 120ml de leite", "apenas um ovo", "comi só metade do arroz"), esse alimento planejado entra TAMBÉM em "skipped" (senão a quantidade dela é SOMADA à planejada, ex: 200ml planejados + 120ml = 320ml, errado) e a quantidade que ela disse vai em "added".
+  * Se ela DESCREVE o que comeu numa refeição ("almocei arroz, feijão, bife e salada", "no café comi pão com ovo") sem dizer "a mais" ou "também", os alimentos planejados daquela refeição que ela NÃO citou entram em "skipped" (o bife entrou no lugar do frango, então o frango sai). O que ela citou e já está planejado, sem dizer outra quantidade, fica como está: não entra em "skipped" nem em "added".
   * "added": o que entra no lugar (ou a mais), com quantidade em medida caseira. Lista vazia se nada \
 entra. Use o nome ESPECÍFICO que ela usou, nunca troque por uma categoria mais genérica (ex: ela disse \
 "danoninho" -> "name" é "danoninho", NUNCA "iogurte" ou "iogurte natural", são produtos diferentes com \
@@ -1024,7 +1061,7 @@ alimento ("comi pizza", "tomei whey"), devolva "quantity" como string VAZIA pra 
 "quantity" com o que ela EFETIVAMENTE disse ou dá pra deduzir da própria fala dela (ex: "comi um ovo" -> \
 "1 unidade"; "duas fatias de pizza" -> "2 fatias"; "um copo de leite" -> "1 copo"; "meio prato de arroz" \
 -> "meio prato"; "comi um pão francês"/"um pão cacetinho"/"um pãozinho" -> "1 unidade", NÃO pergunte o \
-tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo). CUIDADO com "substituí X por \
+tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo; "comi um hambúrguer"/"1 hambúrguer simples" -> "1 unidade", e um tamanho dito por ela também é quantidade: "uma porção pequena de batata frita" -> "1 porção pequena", "um prato fundo de sopa" -> "1 prato fundo". Contagem ou tamanho NÃO são "sem quantidade": só pergunte quando ela não disse NENHUMA medida daquele alimento). CUIDADO com "substituí X por \
 Y"/"troquei X por Y"/"no lugar do X vou comer Y" sem \
 quantidade de Y: NÃO assuma que Y veio na mesma quantidade que X tinha, isso também é chute, a pessoa \
 pode ter comido mais ou menos, MESMO que pareça uma troca direta de um produto pelo "equivalente" dele \

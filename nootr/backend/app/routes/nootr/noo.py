@@ -267,7 +267,89 @@ _CLAIMS_DONE = re.compile(
 
 _ONLY_WORD = re.compile(r"(?<![a-z])(apenas|so|somente)(?![a-z])")
 # "só mais um", "só 2 a mais": é acréscimo, não o total da refeição.
-_EXTRA_WORDS = re.compile(r"(?<![a-z])(a mais|mais (um|uma|\d))")
+_EXTRA_WORDS = re.compile(r"(?<![a-z])(a mais|mais (um|uma|\d)|tambem|de novo|outro|outra|extra|repeti)")
+
+
+# Quando faltam calorias e as refeições do dia já estão no limite, o Noo oferece
+# uma Ceia. A pergunta fica na conversa, e é a própria conversa que diz se a
+# próxima mensagem é a resposta (nada novo no banco).
+_CEIA_QUESTION = (
+    "Suas refeições atuais já estão no limite. Gostaria que eu adicionasse uma nova refeição (Ceia)?"
+)
+_YES_WORDS = ("sim", "s", "quero", "pode", "claro", "ok", "okay", "adiciona", "adicione", "bora", "manda", "isso",
+              "aceito", "topo", "com certeza", "por favor", "uhum", "ta bom", "beleza")
+_NO_WORDS = ("nao", "n", "deixa", "melhor nao", "dispenso", "nem", "agora nao", "nao precisa", "nao quero")
+
+
+def _answer_to_ceia(text_norm: str) -> bool | None:
+    """True/False se a mensagem é um sim/não curto, None se é outra coisa."""
+    if len(text_norm.split()) > 5:
+        return None
+    for words, value in ((_NO_WORDS, False), (_YES_WORDS, True)):
+        for w in words:
+            if text_norm == w or text_norm.startswith(w + " ") or text_norm.startswith(w + ","):
+                return value
+    return None
+
+
+def _pantry_ceia(meals: list[dict], targets: dict, user: CurrentUser, prefs: dict, country: str) -> dict | None:
+    """Uma ceia com itens da despensa da pessoa, pedida à IA (uma chamada curta)
+    e depois ajustada no código para fechar as calorias que faltam. None se não
+    há despensa, a IA falhou ou nada do que ela sugeriu serve."""
+    kcal, protein, carbs, fat = day_topup.ceia_need(meals, targets)
+    if kcal < 60:
+        return None
+    suggested = ai.suggest_ceia(prefs, kcal, protein, carbs, fat)
+    foods = _resolve_added(suggested, prefs, country, "", [], [])
+    foods = [f for f in foods if f.get("grams")]
+    total = sum(f["calories"] for f in foods)
+    if not foods or total <= 0:
+        return None
+    factor = min(max(kcal / total, 0.5), 1.6)
+    foods = [diet_engine._scale_food(f, factor) for f in foods]
+    return {"id": f"meal-noo-{len(meals) + 1}", "name": "Ceia", "time": "22:30", "foods": foods}
+
+
+def _ceia_turn(answer: bool, text: str, day_plan: dict, targets: dict, user: CurrentUser, used: int, limit: int, prefs: dict, country: str) -> dict:
+    """Responde o sim ou não da Ceia. O não é de graça. O sim gasta um uso de IA
+    (a ceia sai da despensa da pessoa); sem despensa ou com a IA fora, o Noo
+    diz que não conseguiu, sem montar uma ceia pronta."""
+    day_view = None
+    spent = 0
+    if not answer:
+        reply = "Tudo bem, mantive o dia no limite do que dava para ajustar."
+    else:
+        meals = day_plan["meals"]
+        ceia = None
+        if not any("ceia" in food_matcher.normalize(m["name"]) for m in meals):
+            ceia = _pantry_ceia(meals, targets, user, prefs, country)
+            spent = 1
+        if ceia is None:
+            reply = (
+                "Não consegui montar uma ceia com os itens da sua despensa agora. "
+                "Seu dia fica no limite do que dá para ajustar."
+            )
+        else:
+            after = [*meals, ceia]
+            day_view = diet_engine.build_day_view(meals, after)
+            repository.update_day_plan_meals(user, day_plan["id"], after)
+            foods = ", ".join(f"{f['name']} ({f['quantity']})" for f in ceia["foods"])
+            kcal = round(sum(f["calories"] for f in ceia["foods"]))
+            reply = f"Pronto, adicionei a Ceia às {ceia['time']}: {foods}, cerca de {kcal} kcal."
+            gap = _day_gap_note({
+                "targets": targets,
+                "remaining_calories": targets["calories"] - sum(f["calories"] for m in after for f in m["foods"]),
+                "remaining_protein_g": targets["protein_g"] - sum(f["protein_g"] for m in after for f in m["foods"]),
+                "remaining_fat_g": targets["fat_g"] - sum(f["fat_g"] for m in after for f in m["foods"]),
+            })
+            if gap:
+                reply += f"\n\n{gap}"
+    repository.insert_noo_message(user, "user", text)
+    repository.insert_noo_message(user, "assistant", reply, day_view)
+    if spent:
+        used += 1
+        repository.record_ai_use(user, day_plan["id"], used)
+    return {"reply": reply, "day": day_view, "targets": targets, "remaining": max(limit - used, 0), "limit": limit}
 
 
 def _day_gap_note(result: dict) -> str | None:
@@ -420,6 +502,13 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     country = (profile or {}).get("country") or "BR"
     targets = _targets_for(profile, day_plan)
 
+    # Resposta ao convite da Ceia: resolvida aqui, sem IA.
+    todays = repository.list_noo_messages_today(user)
+    if todays and todays[-1]["role"] == "assistant" and _CEIA_QUESTION in todays[-1]["text"]:
+        decision = _answer_to_ceia(food_matcher.normalize(text))
+        if decision is not None:
+            return _ceia_turn(decision, text, day_plan, targets, user, used, limit, prefs, country)
+
     # Só as mensagens mais recentes vão pra IA: o histórico é texto que a
     # própria conta grava, sem teto ele viraria custo sem limite.
     history = [
@@ -571,6 +660,12 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             _, not_found = _match_skipped(meal["foods"], not_found)
         if not_found:
             unmatched_skipped.append((meal["name"], not_found))
+        # Corrigir a quantidade ("foram só 2 colheres") sem a IA repetir o que
+        # saiu: o que a pessoa já tinha trocado nesta refeição continua fora,
+        # senão o plano original reaparece por cima do que ela comeu.
+        if restore and change["added"] and not skipped_names and any(f.get("declared") for f in meal["foods"]):
+            present = {f["name"] for f in meal["foods"]}
+            skipped_names = [f["name"] for f in planned_foods if f["name"] not in present]
         # Rede de segurança determinística: uma refeição sendo esvaziada por
         # completo (tudo em skipped, nada em added) só faz sentido se a
         # pessoa mencionou essa refeição na mensagem atual. Já vimos o Noo
@@ -607,13 +702,14 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         # "Apenas café com 120ml de leite" quer dizer 120ml NO TOTAL, mas o
         # motor soma itens de mesmo nome: com o leite de 200ml planejado e a
         # IA devolvendo "leite 120ml" só em `added`, o dia ficava com 320ml.
-        # Quando a pessoa diz "apenas/só/somente", um alimento planejado que
-        # ela cita de novo é SUBSTITUÍDO pelo que ela disse que comeu.
+        # Quando a pessoa diz o que comeu ("comi 1 iogurte", "apenas 120ml"), um
+        # alimento planejado que ela cita de novo é SUBSTITUÍDO pelo que ela
+        # disse, a não ser que fale em acréscimo ("a mais", "mais um", "também").
         # Vale só pra mensagem atual (ou pra anterior, quando esta é só a
-        # resposta curta de quantidade): um "só" dito de manhã não pode trocar
-        # o que ela acrescentar à noite. Na correção ("foram só 2 a mais") a
+        # resposta curta de quantidade): um "a mais" dito de manhã não pode
+        # trocar o que ela acrescentar à noite. Na correção ("foram só 2 a mais") a
         # IA já diz o que sai, em relação à refeição original.
-        if not restore and _ONLY_WORD.search(only_scope) and not _EXTRA_WORDS.search(only_scope):
+        if not restore and not _EXTRA_WORDS.search(only_scope):
             for new_food in new_foods:
                 for planned in planned_foods:
                     if planned["name"] == new_food["name"] and planned["name"] not in skipped_names:
@@ -766,6 +862,10 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         gap_note = _day_gap_note(result)
         if gap_note:
             reply += f"\n\n{gap_note}"
+        if (result.get("remaining_calories") or 0) >= day_topup.CEIA_MIN_MISSING_KCAL and not any(
+            "ceia" in food_matcher.normalize(m["name"]) for m in result["adjusted_meals"]
+        ):
+            reply += f"\n\n{_CEIA_QUESTION}"
 
     reply = reply.strip()
 

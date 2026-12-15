@@ -156,6 +156,9 @@ function TypingDots() {
   );
 }
 
+// Tem que ser igual ao fim de _CEIA_QUESTION em backend/app/routes/nootr/noo.py.
+const CEIA_QUESTION = "nova refeição (Ceia)?";
+
 export function NooChat({
   token, preloaded, onApplied, meals = [], currentMeals = [], usageVersion = 0, noDiet = false,
 }: {
@@ -584,7 +587,7 @@ export function NooChat({
           </div>
         )}
 
-        {messages.map((m) =>
+        {messages.map((m, index) =>
           m.role === "user" ? (
             <div key={m.id} className="flex items-end justify-end gap-2">
               <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-orange/90 px-3.5 py-2">
@@ -611,6 +614,18 @@ export function NooChat({
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
                 <p className="text-sm leading-relaxed text-nootr-white">{m.text}</p>
                 {isDayView(m.changes) && <DayView day={m.changes} />}
+                {/* Convite da Ceia (ver _CEIA_QUESTION no backend): só na última
+                    mensagem, enquanto a pessoa ainda não respondeu. */}
+                {index === messages.length - 1 && m.text.includes(CEIA_QUESTION) && !sending && (
+                  <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={() => send("Sim")} className="btn-primary px-4 py-1.5 text-sm">
+                      Sim
+                    </button>
+                    <button type="button" onClick={() => send("Não")} className="btn-secondary px-4 py-1.5 text-sm">
+                      Não
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )

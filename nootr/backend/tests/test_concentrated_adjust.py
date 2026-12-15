@@ -104,3 +104,41 @@ def test_protein_over_the_meal_ceiling_goes_to_another_meal_instead_of_giving_up
     for meal in result["adjusted_meals"]:
         before = next(sum(f["protein_g"] for f in m["foods"]) for m in meals if m["id"] == meal["id"])
         assert sum(f["protein_g"] for f in meal["foods"]) <= max(ceiling, before) + 0.5
+
+
+def test_additions_never_bring_back_a_food_the_person_replaced(monkeypatch):
+    from backend.app.services import day_topup, repository
+    from backend.app.auth import CurrentUser
+
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {})
+    monkeypatch.setattr(repository, "get_profile", lambda user: {})
+    original = [
+        {"id": "m1", "name": "Almoço", "time": "12:00", "foods": [
+            _food("Peito de Frango", "150g", 150, 238, 48, 0, 3.7)]},
+        {"id": "m2", "name": "Jantar", "time": "20:00", "foods": [
+            _food("Arroz branco", "100g", 100, 128, 2.5, 28, 0.2)]},
+    ]
+    now = [
+        {"id": "m1", "name": "Almoço", "time": "12:00", "foods": [
+            _food("Ovo de galinha", "3 unidades", 150, 219, 19, 1, 14)]},
+        original[1],
+    ]
+    result = {"adjusted_meals": now, "adjustable_meal_ids": ["m1", "m2"]}
+    user = CurrentUser(id="u", email="u@u.test", token="x")
+    names = [o["food"]["name"].lower() for o in day_topup._addition_options(result, user, original)]
+    assert names, "ainda deve haver opções de alimento"
+    assert not any(n.startswith("peito") for n in names)
+
+
+def test_when_the_day_cannot_close_it_still_does_as_much_as_it_can():
+    def fat(result):
+        return sum(f["fat_g"] for m in result["adjusted_meals"] for f in m["foods"])
+
+    # 40 g de gordura a menos: impossível, o prato inteiro tem 26 g
+    plain = _result(_meals(), d_fat=-40.0)
+    assert diet_engine.close_day(plain, None, []) is False
+    assert fat(plain) == fat(_result(_meals()))
+    best = _result(_meals(), d_fat=-40.0)
+    assert diet_engine.close_day(best, None, [], partial=True) is False
+    assert fat(best) < fat(plain) - 8
+    assert best["remaining_fat_g"] > -40

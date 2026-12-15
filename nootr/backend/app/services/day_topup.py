@@ -176,7 +176,7 @@ _ADDABLE_FOODS = (
     ("banana prata", 40, 140, "leve"),
     ("clara de ovo cozida", 30, 150, "leve"),
     ("iogurte natural desnatado", 80, 200, "leve"),
-    ("pão francês", 25, 100, "leve"),
+    ("pão francês", 50, 100, "leve"),
     ("queijo cottage", 30, 150, "leve"),
     ("atum", 40, 120, "principal"),
     ("castanha de caju", 5, 30, "leve"),
@@ -184,19 +184,38 @@ _ADDABLE_FOODS = (
 )
 
 
+# Falta de calorias a partir da qual vale oferecer a ceia.
+CEIA_MIN_MISSING_KCAL = 120
+
+
+def ceia_need(meals: list[dict], targets: dict) -> tuple[float, float, float, float]:
+    """O que falta do dia: (kcal, proteína, carboidrato, gordura)."""
+    return tuple(
+        targets[k] - sum(f[k] for m in meals for f in m["foods"])
+        for k in ("calories", "protein_g", "carbs_g", "fat_g")
+    )
+
+
 def try_day_topup(result: dict, user: CurrentUser, original_meals: list[dict] | None = None) -> None:
     """Ajuste extra do dia, do mais barato ao mais caro: primeiro só
-    reescalando porção (`diet_engine.tighten_macros`, sem IA), depois pela IA
-    (`_try_ai_topup`) e, se o dia ainda estiver fora da tolerância, o fechamento
-    determinístico (`_close_with_additions`), que acrescenta alimento se
-    preciso e recalcula tudo junto."""
-    diet_engine.tighten_macros(result, original_meals, allow_removal=False)
-    _try_ai_topup(result, user, original_meals)
+    reescalando porção (`diet_engine.tighten_macros`, sem IA), depois o
+    fechamento determinístico (`_close_with_additions`), que acrescenta
+    alimento se preciso e recalcula tudo junto. A IA (`_try_ai_topup`) só é
+    chamada se o dia ainda não fechou ou há refeição pobre em proteína, o que
+    poupa uma chamada (e a espera) na maioria dos ajustes."""
     diet_engine.tighten_macros(result, original_meals, allow_removal=False)
     _close_with_additions(result, user, original_meals)
+    settled = result["adjusted_meals"]
+    _try_ai_topup(result, user, original_meals)
+    diet_engine.tighten_macros(result, original_meals, allow_removal=False)
+    # sem a IA ter mudado nada, repetir a mesma busca só gastaria tempo
+    if result["adjusted_meals"] != settled:
+        _close_with_additions(result, user, original_meals)
+    # não deu para fechar: faz o máximo que dá em vez de deixar como está
+    _close_with_additions(result, user, original_meals, partial=True)
 
 
-def _addition_options(result: dict, user: CurrentUser) -> list[dict]:
+def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict] | None = None) -> list[dict]:
     """Os alimentos que podem entrar, cada um já na refeição onde combina (a
     do mesmo tipo com menos proteína hoje) e na porção mínima."""
     adjustable_ids = set(result.get("adjustable_meal_ids") or [])
@@ -208,6 +227,15 @@ def _addition_options(result: dict, user: CurrentUser) -> list[dict]:
     disliked_ids = food_matcher.disliked_taco_ids(prefs)
     preferred_ids = food_matcher.preferred_taco_ids([*prefs.get("likes", []), *prefs.get("pantry", [])])
     tie_resolver = ai.build_country_tie_resolver((repository.get_profile(user) or {}).get("country") or "BR")
+
+    # Não volta com o que a pessoa acabou de trocar por outra coisa: quem
+    # trocou o frango por ovo não quer o frango reaparecendo no jantar.
+    current_names = {f["name"] for m in result["adjusted_meals"] for f in m["foods"]}
+    replaced_families = {
+        food_matcher.normalize(f["name"]).split()[0]
+        for m in (original_meals or []) for f in m["foods"]
+        if f["name"] not in current_names and food_matcher.normalize(f["name"])
+    }
 
     def is_main(meal):
         return any(k in food_matcher.normalize(meal["name"]) for k in ("almoc", "jant"))
@@ -221,7 +249,13 @@ def _addition_options(result: dict, user: CurrentUser) -> list[dict]:
             continue
         if match.taco_id is not None and match.taco_id in disliked_ids:
             continue
-        same_kind = [m for m in meals if is_main(m) == (kind == "principal")] or meals
+        if food_matcher.normalize(match.name).split()[0] in replaced_families:
+            continue
+        # pão ou clara de ovo no jantar, ou atum no lanche, não: sem refeição do
+        # tipo certo ainda ajustável, o alimento não entra
+        same_kind = [m for m in meals if is_main(m) == (kind == "principal")]
+        if not same_kind:
+            continue
         # o que a refeição já tem se resolve por quantidade: nada de reduzir um
         # iogurte e pôr outro iogurte do lado
         family = food_matcher.normalize(match.name).split()[0]
@@ -245,7 +279,9 @@ def _addition_options(result: dict, user: CurrentUser) -> list[dict]:
     return [option for _, option in sorted(options, key=lambda o: o[0])]
 
 
-def _close_with_additions(result: dict, user: CurrentUser, original_meals: list[dict] | None) -> None:
+def _close_with_additions(
+    result: dict, user: CurrentUser, original_meals: list[dict] | None, partial: bool = False,
+) -> None:
     """Se o dia ainda está fora da tolerância, fecha recalculando tudo, com
     alimento novo quando só quantidade não basta (ver diet_engine.close_day)."""
     if not result.get("can_top_up"):
@@ -257,4 +293,4 @@ def _close_with_additions(result: dict, user: CurrentUser, original_meals: list[
         and abs(result.get("remaining_fat_g") or 0) <= diet_engine.MACRO_TOLERANCE_G
     ):
         return
-    diet_engine.close_day(result, original_meals, _addition_options(result, user))
+    diet_engine.close_day(result, original_meals, _addition_options(result, user, original_meals), partial=partial)

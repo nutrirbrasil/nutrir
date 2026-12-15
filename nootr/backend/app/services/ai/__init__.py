@@ -92,6 +92,19 @@ def suggest_substitutes(
     return _provider().suggest_substitutes(missing_food, preferences or {}, exclude or [], role)
 
 
+def suggest_ceia(preferences: dict | None, kcal: float, protein: float, carbs: float, fat: float) -> list[dict]:
+    """Uma ceia com itens da despensa para cobrir o que falta do dia
+    ([{"name", "quantity"}]). Vazio se não há despensa ou a IA falhou: quem
+    chama cai na ceia pronta (day_topup.build_ceia)."""
+    preferences = preferences or {}
+    if not preferences.get("pantry"):
+        return []
+    try:
+        return _provider().suggest_ceia(preferences, kcal, protein, carbs, fat)
+    except AIError:
+        return []
+
+
 def suggest_wildcard(
     meal_name: str, current_foods: list[str], gap_macro: str, preferences: dict | None = None,
     missing_food: str = "",

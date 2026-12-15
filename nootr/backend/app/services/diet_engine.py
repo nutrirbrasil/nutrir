@@ -1099,6 +1099,7 @@ def _concentrate(
     start: dict[str, dict], reference: dict[str, dict], baseline_by_id: dict[str, dict],
     fixed: tuple[float, float, float], targets: dict, scales: tuple[float, float, float],
     ranges: dict | None = None, use_all: bool = False, floor_slack: float = _FLOOR_SLACK,
+    partial: bool = False,
 ) -> dict[str, dict] | None:
     """
     Fecha o dia mexendo no MENOR número de alimentos: primeiro tenta um só (o
@@ -1118,6 +1119,9 @@ def _concentrate(
     O teto de proteína por refeição é respeitado DENTRO da conta: quando uma
     refeição passaria dele, o alimento proteico dela para no limite e o resto
     vai para outra.
+
+    `partial` (só com `use_all`): quando fechar de vez é impossível, devolve a
+    melhor aproximação (a que mais diminui o erro), em vez de None.
     """
     ranges = ranges or {}
 
@@ -1255,6 +1259,8 @@ def _concentrate(
         return True
 
     def good(state):
+        if partial:
+            return acceptable(state) and cost(gaps(state)) < 0.8 * cost(start_gaps)
         return closes(gaps(state)) and acceptable(state)
 
     def attempt(keys):
@@ -1288,17 +1294,17 @@ def _concentrate(
             total += abs(state[key[0]]["foods"][key[1]]["grams"] - before) / original(key)
         return total
 
-    if good(start):
+    if closes(gaps(start)) and acceptable(start):
         return {mid: {**m, "foods": list(m["foods"])} for mid, m in start.items()}
     # Se nem mexendo em tudo o erro cabe na folga, nenhuma combinação fecha.
-    if not candidates or reach(candidates) > 3:
+    if not candidates or (reach(candidates) > 3 and not partial):
         return None
 
     if use_all:
         keys = list(candidates)
         state = attempt(keys)
-        if state is None:
-            return None
+        if state is None or partial:
+            return state
         # devolve ao que era quem não faz falta, do que menos mudou ao que mais
         def moved(key):
             return abs(state[key[0]]["foods"][key[1]]["grams"] - start[key[0]]["foods"][key[1]]["grams"]) / original(key)
@@ -1336,9 +1342,67 @@ _MAX_ADDITIONS = 3
 _ENOUGH_SOLUTIONS = 4
 # Tempo máximo procurando: passou disso, o dia fica com o aviso do que faltou.
 _CLOSE_BUDGET_S = 1.5
+# Aproximação quando não fecha: tempo máximo e quantos alimentos novos.
+_PARTIAL_BUDGET_S = 1.0
+_PARTIAL_MAX_ADDITIONS = 2
 
 
-def close_day(result: dict, original_meals: list[dict] | None = None, additions: list[dict] | None = None) -> bool:
+def _best_effort(start, full, baseline_by_id, fixed, tgt, scales, options, removable, left_of):
+    """Quando o dia não fecha de jeito nenhum, a melhor aproximação: só
+    quantidades, com até dois alimentos novos, ou tirando um alimento planejado
+    (e então no máximo um novo), o que mais reduz o erro nas 3 metas. Alimento
+    novo ou retirado só vale se compensar. Nada melhora pelo menos 20%: nada
+    muda. Devolve (refeições ajustáveis, acrescentados, retirado)."""
+
+    def cost(g):
+        return sum((g[k] / scales[k]) ** 2 for k in range(3))
+
+    now = cost(left_of(full))
+    best, deadline = None, monotonic() + _PARTIAL_BUDGET_S
+    for drop in (None, *removable):
+        base = start if drop is None else {
+            mid: {**m, "foods": [f for f in m["foods"] if (mid, f["name"]) != drop]} for mid, m in start.items()
+        }
+        for count in range(0, (_PARTIAL_MAX_ADDITIONS if drop is None else 1) + 1):
+            for combo in combinations(options, count):
+                if monotonic() > deadline:
+                    break
+                if len({a["food"]["name"] for a in combo}) < count or (drop and drop[1] in {a["food"]["name"] for a in combo}):
+                    continue
+                trial = {mid: {**m, "foods": list(m["foods"])} for mid, m in base.items()}
+                ranges = {}
+                for item in combo:
+                    trial[item["meal_id"]]["foods"].append(dict(item["food"]))
+                    ranges[(item["meal_id"], item["food"]["name"])] = (item["food"]["grams"], item["max_g"])
+                state = _concentrate(
+                    trial, start, baseline_by_id, tuple(fixed), tgt, scales,
+                    ranges=ranges, use_all=True, floor_slack=_FLOOR_SLACK, partial=True,
+                )
+                if state is None:
+                    continue
+                score = cost(left_of([state.get(m["id"], m) for m in full])) + 2.0 * count + (3.0 if drop else 0.0)
+                if best is None or score < best[0]:
+                    best = (score, state, combo, drop)
+    if best is None or best[0] >= 0.8 * now:
+        return None, (), None
+    return best[1], best[2], best[3]
+
+
+def _breaks_main_meal(meal: dict, food: dict) -> bool:
+    """Tirar `food` deixaria o almoço ou o jantar sem fonte de proteína (batata
+    com azeite não é refeição)? Então ele não sai só para fechar o dia."""
+    name = meal.get("name", "").lower()
+    if not any(k in name for k in ("almoç", "almoc", "jant")):
+        return False
+    protein = food.get("protein_g") or 0
+    left = sum(f.get("protein_g") or 0 for f in meal["foods"]) - protein
+    return protein >= 10 and left < 10
+
+
+def close_day(
+    result: dict, original_meals: list[dict] | None = None, additions: list[dict] | None = None,
+    partial: bool = False,
+) -> bool:
     """
     Último passo para o dia fechar na folga: recalcula todas as porções
     ajustáveis de uma vez e, se só com quantidade não der, acrescenta um
@@ -1350,6 +1414,9 @@ def close_day(result: dict, original_meals: list[dict] | None = None, additions:
 
     `additions`: candidatos já filtrados por alergia e gosto, em ordem de
     preferência: [{"meal_id", "food" (na porção mínima), "max_g"}].
+    `partial`: quando fechar de vez é impossível, aplica o máximo que dá (a
+    combinação que mais aproxima o dia das metas, com no máximo dois alimentos
+    novos) em vez de deixar o dia como está.
     Muda `result` in-place e devolve True se fechou.
     """
     adjustable = set(result.get("adjustable_meal_ids") or [])
@@ -1384,7 +1451,7 @@ def close_day(result: dict, original_meals: list[dict] | None = None, additions:
         (mid, f["name"])
         for mid, meal in start.items() if mid not in keep_whole and len(meal["foods"]) > 1
         for f in meal["foods"]
-        if f["name"] in planned.get(mid, set()) and not _is_low_density(f)
+        if f["name"] in planned.get(mid, set()) and not _is_low_density(f) and not _breaks_main_meal(meal, f)
     ]
 
     def possible(drop):
@@ -1420,11 +1487,11 @@ def close_day(result: dict, original_meals: list[dict] | None = None, additions:
 
     deadline = monotonic() + _CLOSE_BUDGET_S
 
-    def search(drop, slack):
+    def search(drop, slack, counts):
         base = start if drop is None else {
             mid: {**m, "foods": [f for f in m["foods"] if (mid, f["name"]) != drop]} for mid, m in start.items()
         }
-        for count in range(_MAX_ADDITIONS + 1):
+        for count in counts:
             found = []
             for combo in combinations(options, count):
                 if monotonic() > deadline:
@@ -1464,13 +1531,23 @@ def close_day(result: dict, original_meals: list[dict] | None = None, additions:
             break
         if not possible(drop):
             continue
-        for slack in (_FLOOR_SLACK, 0.0):
-            hit = search(drop, slack)
+        # primeiro só aumentar e diminuir o que já está no prato (com e sem
+        # afrouxar o mínimo da refeição), só depois acrescentar alimento
+        for counts, slack in (
+            ((0,), _FLOOR_SLACK), ((0,), 0.0),
+            (range(1, _MAX_ADDITIONS + 1), _FLOOR_SLACK), (range(1, _MAX_ADDITIONS + 1), 0.0),
+        ):
+            hit = search(drop, slack, counts)
             if hit:
                 (solved, added), dropped = hit, drop
                 break
         if solved is not None:
             break
+    closed = solved is not None
+    if solved is None and partial:
+        solved, added, dropped = _best_effort(
+            start, full, baseline_by_id, fixed, tgt, scales, options, removable, left_of,
+        )
     if solved is None:
         return False
 
@@ -1493,7 +1570,7 @@ def close_day(result: dict, original_meals: list[dict] | None = None, additions:
             *(result.get("topup_applied") or []),
             *({"meal_name": names[a["meal_id"]], "additions": [a["food"]["name"]]} for a in added),
         ]
-    return True
+    return closed
 
 
 def tighten_macros(result: dict, original_meals: list[dict] | None = None, allow_removal: bool = True) -> bool:
@@ -1590,6 +1667,12 @@ def tighten_macros(result: dict, original_meals: list[dict] | None = None, allow
                     continue
                 food = state[mid]["foods"][i]
                 scaled = _scale_food(food, (food["grams"] + delta) / food["grams"])
+                # a medida caseira arredonda pra cima (1 banana vira 2): se isso
+                # fura o teto ou o piso do dia, usa o valor exato em gramas
+                original = baseline_by_id.get(mid, {}).get(food["name"]) or food["grams"]
+                low_g, high_g = original * _MIN_FACTOR, max(food["grams"], original * _MAX_FACTOR)
+                if not (min(food["grams"], low_g) - 0.5 <= scaled["grams"] <= high_g + 0.5):
+                    scaled = _scale_precise(food, min(max(food["grams"] + delta, low_g), high_g))
                 if scaled["grams"] != food["grams"]:
                     state[mid]["foods"][i] = scaled
                     moved = True
@@ -1630,6 +1713,8 @@ def tighten_macros(result: dict, original_meals: list[dict] | None = None, allow
             for i, food in enumerate(meal["foods"]):
                 # (_is_low_density já cobre o que a pessoa declarou.)
                 if not food.get("grams") or _is_low_density(food) or food["name"] not in planned_names.get(mid, set()):
+                    continue
+                if _breaks_main_meal(meal, food):
                     continue
                 trial = {k: {**m, "foods": list(m["foods"])} for k, m in start.items()}
                 del trial[mid]["foods"][i]
@@ -2114,7 +2199,10 @@ def log_missing_food(diet: dict, missing_food_name: str, meal_id: str, substitut
         f"Trocamos {missing_food['name']} por {names} em {meal['name']} "
         f"(diferença de {abs(round(delta_kcal))} kcal)."
     )
-    result = _build_result(diet, adjusted_meals, tgt, headline, rebalanced, had_adjustable, adjustable_ids, near_ceiling, protein_poor)
+    result = _build_result(
+        diet, adjusted_meals, tgt, headline, rebalanced, had_adjustable, adjustable_ids, near_ceiling, protein_poor,
+        pre_rebalance_meals=meals,
+    )
     result["matched_food"] = names
     result["match_confidence"] = "alta"
     result["delta_calories"] = round(delta_kcal, 1)

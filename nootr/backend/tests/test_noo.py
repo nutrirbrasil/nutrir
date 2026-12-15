@@ -1036,6 +1036,12 @@ def test_without_only_word_the_added_portion_still_sums(client, monkeypatch):
     assert _ovo_total_after(client, monkeypatch, "não comi o pão, comi mais 60g de ovo no café") == 160.0
 
 
+def test_saying_what_she_ate_replaces_the_planned_portion_even_without_only_word(client, monkeypatch):
+    # "comi 60g de ovo no café" é o total de ovo da refeição, não 60g a mais.
+    assert _ovo_total_after(client, monkeypatch, "não comi o pão, comi 60g de ovo no café") == 60.0
+    assert _ovo_total_after(client, monkeypatch, "não comi o pão, comi também 60g de ovo no café") == 160.0
+
+
 def _cafe(resp):
     return next(m for m in resp.json()["day"]["meals"] if m["id"] == "m1")
 
@@ -1158,3 +1164,80 @@ def test_disliked_food_is_added_when_the_person_asked_for_it(client, monkeypatch
     assert resp.status_code == 200
     jantar = next(m for m in resp.json()["day"]["meals"] if m["id"] == "m3")
     assert any("anana" in f["name"] for f in jantar["foods"])
+
+
+def _ask_ceia(monkeypatch):
+    from backend.app.routes.nootr import noo as noo_route
+    monkeypatch.setattr(repository, "list_noo_messages_today", lambda user: [
+        {"role": "user", "text": "pulei o jantar"},
+        {"role": "assistant", "text": "Ok.\n\n" + noo_route._CEIA_QUESTION},
+    ])
+
+    def boom(*a, **k):
+        raise AssertionError("a resposta da ceia não chama a IA")
+
+    monkeypatch.setattr(ai, "noo_chat", boom)
+
+
+def test_yes_to_the_supper_offer_adds_a_ceia_and_saves_it(client, monkeypatch, day_plan):
+    _ask_ceia(monkeypatch)
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"pantry": ["iogurte natural"]})
+    monkeypatch.setattr(ai, "suggest_ceia", lambda *a, **k: [{"name": "iogurte natural", "quantity": "1 pote"}])
+    saved = []
+    monkeypatch.setattr(repository, "update_day_plan_meals", lambda user, dp, meals: saved.append(meals))
+    resp = client.post("/nootr/noo", json={"text": "sim"})
+    assert resp.status_code == 200
+    body = resp.json()
+    ceia = next(m for m in body["day"]["meals"] if m["name"] == "Ceia")
+    assert ceia["foods"] and body["reply"].startswith("Pronto")
+    assert saved and saved[0][-1]["name"] == "Ceia"
+
+
+def test_ceia_is_built_from_the_pantry_with_one_short_ai_call(client, monkeypatch, day_plan):
+    _ask_ceia(monkeypatch)
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"pantry": ["iogurte natural", "granola", "banana"]})
+    asked = []
+
+    def fake_ceia(prefs, kcal, protein, carbs, fat):
+        asked.append((kcal, protein, carbs, fat))
+        return [{"name": "iogurte natural", "quantity": "1 pote"}, {"name": "banana prata", "quantity": "1 unidade"}]
+
+    monkeypatch.setattr(ai, "suggest_ceia", fake_ceia)
+    body = client.post("/nootr/noo", json={"text": "Sim"}).json()
+    ceia = next(m for m in body["day"]["meals"] if m["name"] == "Ceia")
+    names = [f["name"].lower() for f in ceia["foods"]]
+    assert any("iogurte" in n for n in names) and any("banana" in n for n in names)
+    assert len(asked) == 1 and asked[0][0] > 60
+    assert day_plan["noo_messages_used"] == 1
+
+
+def test_ceia_says_it_could_not_when_there_is_no_pantry(client, monkeypatch, day_plan):
+    _ask_ceia(monkeypatch)
+    saved = []
+    monkeypatch.setattr(repository, "update_day_plan_meals", lambda user, dp, meals: saved.append(meals))
+    body = client.post("/nootr/noo", json={"text": "Sim"}).json()
+    assert body["day"] is None and not saved
+    assert "Não consegui montar uma ceia" in body["reply"]
+
+
+
+def test_no_to_the_supper_offer_keeps_the_day_as_it_is(client, monkeypatch, day_plan):
+    _ask_ceia(monkeypatch)
+    saved = []
+    monkeypatch.setattr(repository, "update_day_plan_meals", lambda user, dp, meals: saved.append(meals))
+    resp = client.post("/nootr/noo", json={"text": "não, obrigado"})
+    assert resp.status_code == 200 and not saved
+    assert resp.json()["day"] is None
+    assert day_plan["noo_messages_used"] == 0
+
+
+def test_noo_offers_a_ceia_when_calories_are_still_missing_and_nothing_can_grow(client, monkeypatch):
+    from backend.app.routes.nootr import noo as noo_route
+    from backend.app.services import day_topup
+    monkeypatch.setattr(day_topup, "try_day_topup", lambda *a, **k: None)
+    monkeypatch.setattr(ai, "noo_chat", lambda *a, **k: {
+        "reply": "Tirei o pão.", "already_eaten": [],
+        "changes": [{"meal": "Jantar", "skipped": ["Arroz branco"], "added": []}],
+    })
+    reply = client.post("/nootr/noo", json={"text": "pulei o arroz do jantar"}).json()["reply"]
+    assert noo_route._CEIA_QUESTION in reply
