@@ -138,13 +138,17 @@ export function isSameDayDeliveryEligible(bairroId: string): boolean {
 /**
  * Agrupamento de município por regra de agendamento de entrega (ver
  * lib/delivery-schedule.ts): Piçarras/Penha entregam todo dia menos sábado,
- * Barra Velha só sábado, Navegantes só domingo.
+ * Barra Velha só sábado, Navegantes e Gravatá (Penha) só domingo.
  */
 export type DeliveryScheduleGroup = "picarrasPenha" | "barraVelha" | "navegantes";
 
-export function getDeliveryScheduleGroup(municipio: MunicipioId): DeliveryScheduleGroup {
-  if (municipio === "barraVelha") return "barraVelha";
-  if (municipio === "navegantes") return "navegantes";
+export function getDeliveryScheduleGroup(
+  option: Pick<DeliveryBairroOption, "municipio" | "bairro">
+): DeliveryScheduleGroup {
+  if (option.municipio === "barraVelha") return "barraVelha";
+  if (option.municipio === "navegantes") return "navegantes";
+  // Gravatá de Penha fica colado em Navegantes, então segue a mesma regra: só domingo.
+  if (option.municipio === "penha" && option.bairro === "Gravatá") return "navegantes";
   return "picarrasPenha";
 }
 

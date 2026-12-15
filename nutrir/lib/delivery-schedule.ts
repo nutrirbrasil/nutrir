@@ -130,7 +130,7 @@ export function isDeliveryDateEligible(
   }
   if (Number.isNaN(day.getTime())) return false;
 
-  const group = getDeliveryScheduleGroup(option.municipio);
+  const group = getDeliveryScheduleGroup(option);
   return isDeliveryDayEligible(group, day, now, allowToday, extraDays);
 }
 
@@ -148,7 +148,7 @@ export function formatDeliverySummary(bairroId: string | undefined, selection: D
   const day = parseISODate(selection.date);
   const dateStr = day.toLocaleDateString("pt-BR");
   const option = bairroId ? getDeliveryBairroOption(bairroId) : undefined;
-  const group = option ? getDeliveryScheduleGroup(option.municipio) : "picarrasPenha";
+  const group = option ? getDeliveryScheduleGroup(option) : "picarrasPenha";
   const window = getDeliveryWindow(group, day.getDay());
   return `${WEEKDAYS_LONG[day.getDay()]} ${dateStr}, ${window.label}`;
 }
