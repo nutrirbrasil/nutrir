@@ -145,6 +145,10 @@ def missing_food_options(
         if profile == "balanced" or m_profile == profile:
             matches.append(_match_to_dict(m))
 
+    whey = _whey_yogurt_option(prefs, profile, missing.calories or anchor_kcal)
+    if whey and all(m["taco_id"] != whey["taco_id"] for m in matches):
+        matches.append(whey)
+
     return {"missing_food": missing.name, "profile": profile, "pantry_matches": matches}
 
 
@@ -176,7 +180,7 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
         searches = repository.list_ai_searches(user, today)
         mine = [s for s in searches if s["food_key"] == key]
         role = _missing_role(body)
-        found = [m for s in mine for m in s["results"] if _same_role(role, m)]
+        found = [m for s in mine for m in s["results"] if _same_role(role, m, body.missing_food_name)]
         if mine and (not body.more or len(mine) >= limits.AI_SEARCHES_PER_FOOD):
             return {"suggestions": found, "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine), 0)}
         # Só a busca nova gasta um uso do limite diário, rever o que já veio não.
@@ -200,10 +204,46 @@ def _missing_role(body: AlternativesRequest) -> str:
     return food_matcher.macro_profile(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
 
 
-def _same_role(role: str, match: dict) -> bool:
+# Porção maior que isso não é uma sugestão de troca plausível (468 g de iogurte
+# só pra igualar as calorias de um filé de frango).
+_MAX_SUGGESTED_GRAMS = 400.0
+
+_WHEY_YOGURT = "Iogurte com whey"
+
+
+# Gordura pura não repõe um alimento de verdade: ninguém come azeite no lugar
+# de pasta de amendoim. Só vale quando o que falta é, ele mesmo, uma gordura dessas.
+_PURE_FATS = ("azeite", "oleo", "manteiga", "banha", "margarina", "maionese")
+
+
+def _same_role(role: str, match: dict, wanted: str = "") -> bool:
+    name, asked = food_matcher.normalize(match["name"]), food_matcher.normalize(wanted)
+    if any(f in name for f in _PURE_FATS) and not any(f in asked for f in _PURE_FATS):
+        return False
+    # Sem porção ou sem estar na base (confiança baixa) é chute, não sugestão:
+    # uma quinoa que a base não conhece não pode entrar com macros inventados.
+    if not match.get("grams") or match.get("match_confidence") == "baixa":
+        return False
+    if match["grams"] > _MAX_SUGGESTED_GRAMS:
+        return False
     return food_matcher.fills_same_role(
         role, match["calories"], match["protein_g"], match["carbs_g"], match["fat_g"],
     )
+
+
+def _whey_yogurt_option(prefs: dict, role: str, anchor_kcal: float | None) -> dict | None:
+    """Quem tem iogurte ou whey (ou os dois) na despensa ou nos favoritos pode
+    repor uma fonte de proteína com um pote de iogurte com whey, que rende a
+    proteína sem exigir uma porção enorme de iogurte puro."""
+    if role != "protein":
+        return None
+    owned = [food_matcher.normalize(n) for n in [*(prefs.get("pantry") or []), *(prefs.get("likes") or [])]]
+    if not any("whey" in n or "iogurte" in n for n in owned):
+        return None
+    match = food_matcher.find_food(_WHEY_YOGURT, anchor_kcal=anchor_kcal, exact_anchor=True)
+    if food_matcher.normalize(match.name) != food_matcher.normalize(_WHEY_YOGURT):
+        return None
+    return _match_to_dict(match)
 
 
 def _search_alternatives(
@@ -264,9 +304,12 @@ def _search_alternatives(
         identity = match.get("taco_id") or food_matcher.normalize(match["name"])
         # A mesma garantia vale pra função: proteína só se repõe com proteína,
         # mesmo que a IA se distraia.
-        if identity not in seen and _same_role(role, match):
+        if identity not in seen and _same_role(role, match, body.missing_food_name):
             seen.add(identity)
             fresh.append(match)
+    whey = _whey_yogurt_option(prefs, role, body.anchor_kcal)
+    if whey and (whey.get("taco_id") or whey["name"]) not in seen and _same_role(role, whey, body.missing_food_name):
+        fresh.insert(0, whey)
     return fresh
 
 
@@ -401,8 +444,12 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
             raise HTTPException(status_code=404, detail=str(exc)) from exc
         if wildcard_added:
             result["wildcard_added"] = wildcard_added
+        day_topup.try_day_topup(result, user, day_plan.get("original_meals"))
     else:
         raise HTTPException(status_code=400, detail="Ação inválida")
+
+    # O dado interno do fechamento não sai na resposta.
+    result.pop("pre_rebalance_meals", None)
 
     eaten_description = ", ".join(f'{f["name"]} ({f["quantity"]})' for f in foods)
     if body.action in ("ate_different", "will_eat_different") and body.skipped_food_names:
@@ -421,9 +468,15 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
     # conjunto real de alterações.
     result["changes"] = diet_engine.diff_meals(day_plan["meals"], result["adjusted_meals"])
 
+    # "Estou em falta" não é comer: com a chave "comeu" a explicação saía "pra
+    # compensar o que você já comeu".
+    what = (
+        {"estava_em_falta": body.missing_food_name, "vai_usar_no_lugar": description}
+        if body.action == "missing_food" else {"comeu": description}
+    )
     result["ai_explanation"] = ai.explain_change({
         "acao": ACTION_LABELS.get(body.action, body.action),
-        "comeu": description,
+        **what,
         # O que o motor de fato mexeu (ver diet_engine.diff_meals), é sobre
         # isso que a explicação fala; sem isso ela só descreveria os totais.
         "alteracoes": result.get("changes") or [],

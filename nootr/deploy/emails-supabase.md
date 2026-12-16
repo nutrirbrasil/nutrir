@@ -80,16 +80,7 @@ Corpo:
 </div>
 ```
 
-## Envio próprio (obrigatório antes de publicar)
+## Envio próprio e endereços permitidos
 
-O envio embutido do Supabase só entrega para e-mails da equipe do projeto e tem
-limite baixo por hora. Em **Authentication > Emails > SMTP Settings**, ative o
-SMTP próprio com os dados de um serviço de envio (Resend, Brevo, Amazon SES ou
-outro). Esses dados são digitados por você no painel.
-
-## Endereços permitidos
-
-Em **Authentication > URL Configuration > Redirect URLs**, confira se estão:
-
-- `http://app.localhost:3001/**` (desenvolvimento)
-- o endereço do app publicado, quando existir
+O passo a passo (Brevo, DNS, confirmação de e-mail e URLs) está no item 3 de
+`LANCAMENTO.md`.

@@ -379,8 +379,12 @@ def _generate_diet_meals(profile: dict, prefs: dict, country: str) -> tuple[list
                 status_code=502, detail="Não consegui montar uma dieta válida agora, tente de novo em instantes.",
             )
 
-        meals, totals = _build_meals(meals_in)
-        if abs(totals["calories"] - float(target_calories)) <= tolerance or attempt == 1:
+        built, built_totals = _build_meals(meals_in)
+        # Fica com a tentativa mais perto da meta, não com a última.
+        miss = abs(built_totals["calories"] - float(target_calories))
+        if not meals or miss < abs(totals["calories"] - float(target_calories)):
+            meals, totals = built, built_totals
+        if miss <= tolerance:
             break
 
     return meals, totals
@@ -809,7 +813,7 @@ async def _preview_import(file: UploadFile, user: CurrentUser) -> dict:
                 if not matches:
                     unmatched.append(f["name"])
                     continue
-                grams = parse_portion(f["quantity"], food_hint=f["name"]) or 100.0
+                grams = parse_portion(f["quantity"], food_hint=f["name"]) or f.get("grams") or 100.0
                 foods_in.append(FoodIn(
                     taco_id=matches[0].id, grams=grams, quantity_label=f["quantity"],
                     dish_name=f.get("dish_name") or None,

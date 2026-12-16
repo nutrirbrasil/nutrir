@@ -38,7 +38,8 @@ export type IconName =
   | "eye"
   | "eyeOff"
   | "close"
-  | "check";
+  | "check"
+  | "upload";
 
 const PATHS: Record<IconName, React.ReactNode> = {
   user: (
@@ -196,6 +197,7 @@ const PATHS: Record<IconName, React.ReactNode> = {
   ),
   close: <path d="M6 6l12 12M18 6L6 18" />,
   check: <path d="M5 12.5l4.5 4.5L19 7" />,
+  upload: <path d="M12 15V4M7.5 8.5 12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15" />,
   pencil: (
     <>
       <path d="M4 20l1-4L15.5 5.5a2.1 2.1 0 0 1 3 3L8 19z" />

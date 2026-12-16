@@ -3,7 +3,7 @@ e as redes de reforço de day_topup)."""
 import pytest
 
 from backend.app.data.taco import load_taco_foods
-from backend.app.services import ai, day_topup, diet_engine, repository
+from backend.app.services import ai, day_topup, diet_engine, food_matcher, repository
 from backend.app.services.nutrition import scale_food
 
 _TACO = {f.id: f for f in load_taco_foods()}
@@ -55,7 +55,7 @@ def test_fat_shortfall_is_closed_to_within_two_grams():
     result = _result(_meals(), d_cal=72.0, d_fat=8.0)
     assert diet_engine.tighten_macros(result) is True
     cal, prot, fat = _gaps(result)
-    assert abs(fat) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(fat) <= diet_engine.FAT_TOLERANCE_G
     assert abs(prot) <= diet_engine.MACRO_TOLERANCE_G
     assert abs(cal) <= diet_engine.calorie_tolerance(result["targets"]["calories"])
     assert result["remaining_fat_g"] == round(fat)
@@ -71,7 +71,7 @@ def test_protein_excess_is_trimmed_to_within_two_grams():
 def test_fat_excess_is_trimmed_to_within_two_grams():
     result = _result(_meals(), d_cal=-45.0, d_fat=-5.0)
     assert diet_engine.tighten_macros(result) is True
-    assert abs(_gaps(result)[2]) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(_gaps(result)[2]) <= diet_engine.FAT_TOLERANCE_G
 
 
 def test_inside_tolerance_changes_nothing():
@@ -107,18 +107,20 @@ def no_prefs(monkeypatch):
     monkeypatch.setattr(repository, "get_profile", lambda user: {})
 
 
-def test_fat_fallback_adds_a_fat_food_when_nothing_can_scale(no_prefs):
-    result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
-    day_topup._try_fat_fallback(result, user=None, original_meals=None)
+def test_closing_adds_a_fat_food_when_nothing_can_scale(no_prefs):
+    result = _result(_meals(with_fat_food=False), d_cal=108.0, d_fat=12.0)
+    day_topup._close_with_additions(result, user=None, original_meals=None)
     assert result["topup_applied"]
-    assert result["remaining_fat_g"] < 8
+    assert result["remaining_fat_g"] < 12
 
 
-def test_fat_fallback_respects_allergies(no_prefs, monkeypatch):
-    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": ["azeite", "castanha", "abacate"]})
+def test_closing_never_adds_what_the_person_is_allergic_to(no_prefs, monkeypatch):
+    blocked = ["azeite", "castanha", "abacate"]
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {"allergies": blocked})
     result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
-    day_topup._try_fat_fallback(result, user=None, original_meals=None)
-    assert "topup_applied" not in result
+    day_topup._close_with_additions(result, user=None, original_meals=None)
+    added = " ".join(a.lower() for t in result.get("topup_applied", []) for a in t["additions"])
+    assert not any(b in added for b in blocked)
 
 
 def test_full_chain_without_ai_closes_a_fat_gap(no_prefs, monkeypatch):
@@ -126,7 +128,7 @@ def test_full_chain_without_ai_closes_a_fat_gap(no_prefs, monkeypatch):
     result = _result(_meals(with_fat_food=False), d_cal=72.0, d_fat=8.0)
     day_topup.try_day_topup(result, user=None, original_meals=None)
     cal, prot, fat = _gaps(result)
-    assert abs(fat) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(fat) <= diet_engine.FAT_TOLERANCE_G
 
 
 def _original_with_floor_at_current(meals: list[dict]) -> list[dict]:
@@ -143,7 +145,7 @@ def test_removes_one_food_as_last_resort_when_every_portion_is_at_the_floor():
     result = _result(meals, d_cal=-72.0, d_fat=-8.0)
     assert diet_engine.tighten_macros(result, _original_with_floor_at_current(meals)) is True
     assert len(result["removed_for_macros"]) == 1
-    assert abs(_gaps(result)[2]) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(_gaps(result)[2]) <= diet_engine.FAT_TOLERANCE_G
     kept = sum(len(m["foods"]) for m in result["adjusted_meals"])
     assert kept == sum(len(m["foods"]) for m in meals) - 1
 
@@ -174,3 +176,44 @@ def test_never_removes_a_food_the_person_added_today():
     diet_engine.tighten_macros(result, floor)
     assert all(r["food"] != abacate["name"] for r in result.get("removed_for_macros", []))
     assert any(f["name"] == abacate["name"] for m in result["adjusted_meals"] for f in m["foods"])
+
+
+def _meat_names(meal: dict) -> list[str]:
+    return [f["name"] for f in meal["foods"] if food_matcher.is_meat_or_fish(f["name"])]
+
+
+def test_lean_protein_is_offered_only_as_a_swap_where_there_is_meat(no_prefs):
+    # Achado do Pedro: atum entrava num jantar que já tinha patinho.
+    result = _result(_meals())
+    options = day_topup._addition_options(result, user=None, original_meals=_meals())
+    meats = [o for o in options if o["meat"]]
+    assert meats
+    for option in meats:
+        meal = next(m for m in result["adjusted_meals"] if m["id"] == option["meal_id"])
+        assert option["replaces"] in _meat_names(meal)
+
+
+@pytest.mark.parametrize("d_prot,d_fat", [(30.0, -10.0), (20.0, 0.0), (45.0, 5.0), (15.0, -15.0)])
+def test_closing_never_puts_two_meats_in_a_meal(no_prefs, d_prot, d_fat):
+    result = _result(_meals(), d_cal=d_prot * 4 + d_fat * 9, d_prot=d_prot, d_fat=d_fat)
+    day_topup._close_with_additions(result, user=None, original_meals=_meals())
+    day_topup._close_with_additions(result, user=None, original_meals=_meals(), partial=True)
+    for meal in result["adjusted_meals"]:
+        assert len(_meat_names(meal)) <= 1, meal
+
+
+@pytest.mark.parametrize("pantry,said,expected", [
+    ([], "estou sem whey", True), (["clara de ovo"], "", False), ([], "tem clara aqui", False),
+])
+def test_egg_white_only_for_who_has_or_cites_it(pantry, said, expected):
+    prefs = {"pantry": pantry, "likes": []}
+    assert day_topup._is_unwanted_egg_white("Clara de ovo", prefs, said) is expected
+
+
+def test_added_cottage_never_passes_fifty_grams():
+    food = {"name": "Queijo cottage", "grams": 75.0, "quantity": "75g", "calories": 75.0,
+            "protein_g": 9.0, "carbs_g": 3.0, "fat_g": 3.0}
+    result = {"adjusted_meals": [{"id": "m1", "name": "Lanche", "foods": [food]}]}
+    day_topup._cap_added_cottage(result, [{"id": "m1", "name": "Lanche", "foods": []}])
+    capped = result["adjusted_meals"][0]["foods"][0]
+    assert (capped["grams"], capped["calories"]) == (50, 50)

@@ -10,6 +10,7 @@ genérica ancorada na refeição original, para nunca travar o fluxo.
 """
 import re
 import unicodedata
+from functools import lru_cache
 from dataclasses import dataclass
 from typing import Callable
 
@@ -117,6 +118,8 @@ _PREP_GENDER_CANON = {
 
 def _canon_prep(token: str) -> str:
     return _PREP_GENDER_CANON.get(token, token)
+# Categorias da TACO que quase nunca são comidas cruas (ver _rank_key).
+_EATEN_COOKED = ("Carnes", "Pescados", "Leguminosas", "Cereais", "Ovos")
 # Miúdos/vísceras: raramente o que a pessoa quer dizer com o nome genérico do
 # animal (ex: "frango" != "coração de frango"). Só penaliza se a query não citar.
 _OFFAL = {
@@ -289,9 +292,15 @@ def _rank_key(query_tokens: set[str], food: TacoFood, preferred: set[int] = froz
     # "cru" está em _PREP_PREFERRED pensando em vegetais/saladas; sem essa
     # exceção, "Ovo, de galinha, inteiro, cru" venceria "...cozido" por padrão.
     is_raw_egg_default = name_words[:1] == ["ovo"] and "cru" in cand_tokens
+    # "Cru" é bom padrão pra salada e fruta, não pra carne, peixe e grão: quem
+    # diz "alcatra" ou "grão de bico" comeu isso pronto.
+    # Aveia é o grão que se come cru.
+    is_raw_cooked_food = (
+        "cru" in cand_tokens and food.category.startswith(_EATEN_COOKED) and name_words[:1] != ["aveia"]
+    )
     if query_specifies_prep:
         prep_rank = 0
-    elif is_raw_egg_default:
+    elif is_raw_egg_default or is_raw_cooked_food:  # ver raw_penalty abaixo
         prep_rank = 2
     elif cand_tokens & _PREP_DISFAVORED:
         prep_rank = 2
@@ -301,7 +310,11 @@ def _rank_key(query_tokens: set[str], food: TacoFood, preferred: set[int] = froz
         prep_rank = 1
 
     # Miúdos são fortemente despreferidos como default do nome genérico do animal.
-    offal_penalty = 1 if (cand_tokens & _OFFAL) and not (query_tokens & _OFFAL) else 0
+    # "Miolo de alcatra" é o corte nobre, não miolo (víscera).
+    offal = cand_tokens & _OFFAL
+    if "alcatra" in cand_tokens:
+        offal -= {"miolo"}
+    offal_penalty = 1 if offal and not (query_tokens & _OFFAL) else 0
 
     variety_penalty = 0
     disfavored_hit = cand_tokens & _VARIETY_DISFAVORED
@@ -336,10 +349,41 @@ def _rank_key(query_tokens: set[str], food: TacoFood, preferred: set[int] = froz
     # Ordena por: match desc, preferência do usuário, nome-igual-à-query,
     # ingrediente-principal, sem-miúdo, sem-variedade-não-pedida, preparo asc,
     # nº de palavras (nome original) asc, id asc.
+    # Cru vale menos que o mesmo alimento pronto mesmo quando só o cru começa
+    # pelo nome pedido ("Picanha ... (crua)" x "Carne, bovina, picanha, grelhada").
+    raw_penalty = 1 if is_raw_cooked_food and not query_specifies_prep else 0
+
     return (
-        match_score, preferred_match, exact_full_match, head_match,
+        match_score, preferred_match, -raw_penalty, exact_full_match, head_match,
         -offal_penalty, -variety_penalty, -prep_rank, -len(name_words), -food.id,
     )
+
+
+# Alimentos em que a primeira palavra É o alimento e o resto só qualifica:
+# "óleo de coco" não é coco, "iogurte de soja" não é soja.
+_KIND_WORDS = {"iogurte", "oleo", "biscoito", "manteiga", "queijo", "leite", "farinha", "whey", "sopa"}
+# Em laticínio, "de soja"/"vegano" muda o produto: sem a versão certa na base,
+# melhor estimar do que registrar o de vaca.
+_PLANT_WORDS = {"coco", "soja", "amendoa", "aveia", "castanha", "arroz", "vegetal", "vegano", "vegana"}
+_DAIRY_KINDS = {"iogurte", "leite", "queijo", "manteiga", "whey", "oleo"}
+
+
+def _is_other_kind(food: TacoFood, query: str) -> bool:
+    phrase = _MEASURE_PHRASE_RE.sub(" ", normalize(query))  # "colher de sopa" não é sopa
+    words = [_singular(w) for w in phrase.split() if len(w) > 2 and not w[0].isdigit()]
+    words = [w for w in words if w not in _MEASURE_TOKENS and w not in _MEASURE_WORDS]
+    if not words or words[0] not in _KIND_WORDS:
+        return False
+    kind = words[0]
+    candidate = {_singular(w) for w in normalize(f"{food.name} {food.display_name}").split()}
+    if kind not in candidate:
+        return True
+    if kind in _DAIRY_KINDS:
+        plant = _PLANT_WORDS & set(words[1:])
+        if plant & {"vegetal", "vegano", "vegana"}:
+            return not (candidate & _PLANT_WORDS)
+        return bool(plant) and not (plant & candidate)
+    return False
 
 
 def _is_excluded(food: TacoFood, query_tokens: set[str]) -> bool:
@@ -369,6 +413,10 @@ def _is_excluded(food: TacoFood, query_tokens: set[str]) -> bool:
     # na disputa; "chá" sozinho cai no fallback sintético de 0 kcal (ver
     # find_food) em vez de uma variedade arbitrária.
     if "cha" in name_tokens and (name_tokens & _TEA_FLAVORS) and not (query_tokens & _TEA_FLAVORS):
+        return True
+    # "Vitamina de banana" é a bebida, não a fruta: sem uma "vitamina" de
+    # verdade na base, cai na estimativa em vez de registrar uma banana.
+    if "vitamina" in query_tokens and "vitamina" not in name_tokens:
         return True
     return False
 
@@ -425,6 +473,70 @@ def disliked_taco_ids(prefs: dict | None) -> set[int]:
     return preferred_taco_ids((prefs or {}).get("dislikes") or [])
 
 
+# Nome genérico -> alimento que a pessoa quer dizer com ele. Sem isto o ranking
+# por palavras escolhia, por desempate arbitrário, algo bem diferente: "coca" ->
+# Coca-Cola Light, "batata" -> batata baroa, "milho" -> amido de milho cru
+# (541 kcal), "leite" -> desnatado. Só vale quando a consulta é EXATAMENTE o
+# nome (fora número e medida): "coca zero" ou "batata doce" seguem o ranking.
+_GENERIC_NAMES: dict[frozenset[str], int] = {
+    frozenset({"coca"}): 480,
+    frozenset({"coca", "cola"}): 480,
+    frozenset({"guarana"}): 481,
+    frozenset({"batata"}): 91,
+    frozenset({"batata", "cozido"}): 91,
+    frozenset({"milho"}): 9552,
+    frozenset({"leite"}): 9334,
+    frozenset({"contra", "file"}): 346,
+    frozenset({"contrafile"}): 346,
+    frozenset({"carne"}): 346,
+    frozenset({"bife"}): 346,
+    # a busca soma "carne" a todo "bife" (ver search_taco)
+    frozenset({"bife", "carne", "grelhado"}): 346,
+    frozenset({"bife", "carne", "bovino"}): 346,
+    frozenset({"bife", "carne", "boi"}): 346,
+    frozenset({"carne", "bovino"}): 346,
+    frozenset({"carne", "bovina"}): 346,
+    frozenset({"bife", "carne", "frango"}): 410,
+    frozenset({"bife", "carne"}): 346,
+    frozenset({"pao"}): 53,
+    frozenset({"nescau"}): 491,
+    frozenset({"aipim"}): 129,
+    frozenset({"macaxeira"}): 129,
+    frozenset({"angu"}): 62,  # sem isto "angu" casava com "caranguejo"
+    frozenset({"frango", "frito"}): 401,
+    frozenset({"pernil"}): 435,
+    # "Filé de frango" é o peito grelhado, não o empanado.
+    frozenset({"file", "frango"}): 410,
+    frozenset({"file", "frango", "grelhado"}): 410,
+    frozenset({"pescada"}): 9561,
+    frozenset({"file", "pescada"}): 9561,
+    frozenset({"queijo", "branco"}): 9008,
+    frozenset({"pure", "batata"}): 91,
+    frozenset({"geleia"}): 9302,
+    frozenset({"geleia", "morango"}): 9302,
+    frozenset({"geleia", "uva"}): 9302,
+}
+_MEASURE_TOKENS = {
+    "unidade", "fatia", "copo", "lata", "pote", "prato", "pedaco", "porcao", "xicara",
+    "concha", "grama", "litro", "garrafa",
+    # tamanho não muda o alimento ("bife médio" continua sendo bife, não charque)
+    "medio", "media", "pequeno", "pequena", "grande",
+}
+
+
+def _generic_food(query_tokens: set[str], query: str) -> TacoFood | None:
+    names = frozenset(t for t in query_tokens if t not in _MEASURE_TOKENS and not t[0].isdigit())
+    food_id = _GENERIC_NAMES.get(names)
+    # "Pó" tem 2 letras e não vira token: sem isto "leite em pó" era leite líquido.
+    if "po" in normalize(query).split() and "leite" in names:
+        powdered = {frozenset({"leite"}): 459, frozenset({"leite", "integral"}): 459,
+                    frozenset({"leite", "desnatado"}): 456}
+        food_id = powdered.get(names)
+    if food_id is None:
+        return None
+    return next((f for f in load_taco_foods() if f.id == food_id), None)
+
+
 def search_taco(
     query: str, limit: int = 5, preferred: set[int] = frozenset(),
     tie_resolver: Callable[[str, list[TacoFood]], TacoFood | None] | None = None,
@@ -477,8 +589,15 @@ def search_taco(
             or score_match(query_tokens, normalize(food.display_name)) > 0
         )
         and not _is_excluded(food, query_tokens)
+        and not _is_other_kind(food, query)
     ]
     scored.sort(key=lambda pair: pair[0], reverse=True)
+
+    generic = _generic_food(query_tokens, query)
+    # Favorito/despensa da própria pessoa continua vencendo o padrão genérico.
+    if generic is not None and not (scored and scored[0][1].id in preferred):
+        rest = [food for _, food in scored if food.id != generic.id]
+        return [generic, *rest][:limit]
 
     if tie_resolver and len(scored) > 1:
         top_key = scored[0][0]
@@ -513,6 +632,9 @@ _COMMON_FOOD_EXCEPTIONS = {
         "hamburguer de frango", "hamburguer de peru",
         # Receita padrão cadastrada em taco_extra.csv (carne ou frango).
         "hamburguer caseiro",
+        # Hambúrguer vegetal não é o sanduíche de carne.
+        "hamburguer de grao", "hamburguer de soja", "hamburguer de lentilha", "hamburguer de feijao",
+        "hamburguer vegetal", "hamburguer vegano", "hamburguer de cogumelo",
     ],
 }
 
@@ -525,16 +647,31 @@ def _match_common(query: str) -> tuple[str, tuple[float, float, float, float, fl
     # contra o texto singularizado palavra a palavra, senão todo plural caía
     # na busca genérica da TACO e casava com outro alimento.
     query_sing = " ".join(_singular(t) for t in query_norm.split())
+    # "Massa" sozinha é o prato de macarrão, não a massa crua de trigo da TACO.
+    if query_sing.strip() == "massa":
+        query_norm = query_sing = "macarrao"
     # Checa chaves mais específicas (mais longas) primeiro para evitar que uma
     # chave curta "roube" o match de uma composta (ex: "x tudo" vs "x salada").
-    for name in sorted(_COMMON_FOODS, key=len, reverse=True):
+    # Palavra inteira ("empadão" não é "empada"), e vale a que vem PRIMEIRO no
+    # texto, que é o alimento em si: "bolo de chocolate" é bolo, "sorvete de
+    # chocolate" é sorvete.
+    found: list[tuple[int, int, str]] = []
+    for name in _COMMON_FOODS:
         name_sing = " ".join(_singular(t) for t in name.split())
-        if name in query_norm or name_sing in query_sing:
-            exceptions = _COMMON_FOOD_EXCEPTIONS.get(name, ())
-            if any(exc in query_norm or exc in query_sing for exc in exceptions):
-                continue
-            return name, _COMMON_FOODS[name], _extract_count(query_norm, name)
-    return None
+        # A cauda cobre o plural que _singular não desfaz ("franceses" -> "francese").
+        hit = (re.search(rf"\b{name_sing}(?:es|s|e)?\b", query_sing)
+               or re.search(rf"\b{name}(?:es|s)?\b", query_norm)
+               or re.search(rf"\b{name}e?\b", query_sing))
+        if not hit:
+            continue
+        exceptions = _COMMON_FOOD_EXCEPTIONS.get(name, ())
+        if any(exc in query_norm or exc in query_sing for exc in exceptions):
+            continue
+        found.append((hit.start(), -len(name), name))
+    if not found:
+        return None
+    name = min(found)[2]
+    return name, _COMMON_FOODS[name], _extract_count(query_norm, name)
 
 
 def common_food_signature(text: str) -> tuple[float, float, float, float, float] | None:
@@ -557,7 +694,9 @@ def _extract_count(query_norm: str, name: str) -> float:
     toks = query_norm.split()
     first = name.split()[0]
     # Casa singular/plural: "coxinhas" começa com "coxinha".
-    idx = next((i for i, t in enumerate(toks) if t == first or t.startswith(first)), None)
+    idx = next((
+        i for i, t in enumerate(toks) if t == first or t.startswith(first) or _singular(t) == first
+    ), None)
     if idx is None:
         return 1.0
     for j in range(idx - 1, max(-1, idx - 4), -1):
@@ -567,6 +706,25 @@ def _extract_count(query_norm: str, name: str) -> float:
         if tok in _WORD_QTY:
             return float(_WORD_QTY[tok])
     return 1.0
+
+
+@lru_cache(maxsize=1)
+def _base_names() -> frozenset[str]:
+    return frozenset(" ".join(normalize(f.display_name).split()) for f in load_taco_foods())
+
+
+def _is_base_name(description: str) -> bool:
+    return " ".join(normalize(description).split()) in _base_names()
+
+
+def _reference_grams(food: TacoFood) -> float:
+    """Porção de referência quando ninguém disse quanto. 150g serve pra comida
+    de prato, mas 150g de azeite são 1326 kcal e de castanha, quase 1000."""
+    if food.category.startswith("Gorduras"):
+        return 10.0
+    if food.kcal and food.kcal >= 350:
+        return 30.0
+    return 150.0
 
 
 def find_food(
@@ -592,7 +750,11 @@ def find_food(
     faz sentido pra estimativa (não sugerir "3g" de algo chutado), não pra
     uma quantidade que já sabemos que é essa mesmo.
     """
-    common = _match_common(description)
+    # Nome IGUAL a um alimento da base ("Macarrão cozido", da despensa) é esse
+    # alimento, não o item genérico que só contém a palavra.
+    # ("pão francês" e "macarrão" continuam itens comuns: o nome é a própria chave.)
+    own_name = " ".join(normalize(description).split())
+    common = None if own_name not in _COMMON_FOODS and _is_base_name(description) else _match_common(description)
     if common:
         name, (kcal, protein, carbs, fat, default_grams), count = common
         # Peso explícito (ex: "25g de chocolate") escala proporcionalmente a
@@ -603,7 +765,8 @@ def find_food(
         if explicit_grams is not None:
             factor = explicit_grams / default_grams
             grams = round(explicit_grams, 1)
-        elif exact_anchor and anchor_kcal and kcal:
+        elif anchor_kcal and kcal:
+            # Sugestão pra repor um alimento: acompanha as calorias dele.
             factor = anchor_kcal / kcal
             grams = round(default_grams * factor, 1)
         else:
@@ -624,9 +787,11 @@ def find_food(
             grams = parsed_grams
         elif anchor_kcal and food.kcal:
             raw_grams = anchor_kcal / food.kcal * 100
-            grams = raw_grams if exact_anchor else max(30.0, min(600.0, raw_grams))
+            # O piso de 30g dobrava a caloria de alimento denso (azeite).
+            floor = min(30.0, _reference_grams(food) / 2)
+            grams = raw_grams if exact_anchor else max(floor, min(600.0, raw_grams))
         else:
-            grams = 150.0
+            grams = _reference_grams(food)
         scaled = scale_food(food, grams)
         return MatchResult(
             name=scaled["name"], calories=scaled["calories"], protein_g=scaled["protein_g"],
@@ -849,6 +1014,12 @@ _ALLERGEN_FOODS["ovolactovegetariano"] = [
 _ALLERGEN_FOODS["vegetariano"] = [
     *_ALLERGEN_FOODS["ovolactovegetariano"], *_ALLERGEN_FOODS["ovo"], *_ALLERGEN_FOODS["laticinios"],
 ]
+
+def is_meat_or_fish(name: str) -> bool:
+    """Carne, frango, peixe ou fruto do mar (ovo e laticínio não contam). Uma
+    refeição leva UMA dessas fontes: ninguém come atum junto com patinho."""
+    return matches_allergen(name, ["ovolactovegetariano"])
+
 
 # Nome no plural/singular ou como aparece na tela -> chave acima.
 _ALLERGY_KEY_ALIASES = {

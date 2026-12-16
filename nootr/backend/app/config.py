@@ -27,10 +27,16 @@ class Settings(BaseSettings):
     api_docs: bool = False
 
     # IA de interpretação de refeição em linguagem natural.
-    # Provider atual: "gemini" (grátis para testes); trocar para "claude" depois.
+    # "gemini": tudo no Gemini (grátis para testes). "claude": o texto vai pro
+    # Claude e o Gemini fica só com a transcrição de áudio (o Claude não ouve).
     ia_provider: str = "gemini"
     gemini_api_key: str = ""
     gemini_model: str = "gemini-3.1-flash-lite"
+    anthropic_api_key: str = ""
+    claude_model: str = "claude-haiku-5-5"
+    # Profundidade do raciocínio: low | medium | high. Mais alto acerta mais e
+    # custa mais tokens de saída; ajuste pelo teste de comparação.
+    claude_effort: str = "medium"
 
     # Pagamento (Stripe). Desligado: ninguém é cobrado nem bloqueado. Para ligar,
     # preencher todas as variáveis abaixo e SUPABASE_SERVICE_KEY (ver deploy/STRIPE.md).

@@ -6,8 +6,10 @@ Contrato deliberadamente mínimo e portável: a IA recebe um texto livre
 itens estruturados [{"name", "quantity"}]. Todo o resto (casar com a TACO,
 calcular macros) fica no nosso código, não no provedor.
 
-Por isso trocar de provedor (Gemini -> Claude) é reescrever só um arquivo
-(`gemini.py` -> `claude.py`) e mudar `IA_PROVIDER` no .env.
+Por isso trocar de provedor é só mudar `IA_PROVIDER` no .env: `gemini.py` tem
+os prompts e o tratamento das respostas (iguais para qualquer modelo) e, com
+`IA_PROVIDER=claude`, entrega as chamadas de texto a `claude.py`. A
+transcrição de áudio continua sempre no Gemini (o Claude não recebe áudio).
 """
 from typing import Callable
 
@@ -21,13 +23,9 @@ class AIError(RuntimeError):
 
 def _provider():
     name = get_settings().ia_provider.lower()
-    if name == "gemini":
+    if name in ("gemini", "claude"):
         from backend.app.services.ai import gemini
         return gemini
-    # Espaço reservado para o adapter do Claude (fase futura):
-    # if name == "claude":
-    #     from backend.app.services.ai import claude
-    #     return claude
     raise AIError(f"Provedor de IA desconhecido: {name!r}")
 
 
@@ -92,6 +90,19 @@ def suggest_substitutes(
     (mesma função nutricional), respeitando alergias/preferências.
     """
     return _provider().suggest_substitutes(missing_food, preferences or {}, exclude or [], role)
+
+
+def suggest_ceia(preferences: dict | None, kcal: float, protein: float, carbs: float, fat: float) -> list[dict]:
+    """Uma ceia com itens da despensa para cobrir o que falta do dia
+    ([{"name", "quantity"}]). Vazio se não há despensa ou a IA falhou: quem
+    chama cai na ceia pronta (day_topup.build_ceia)."""
+    preferences = preferences or {}
+    if not preferences.get("pantry"):
+        return []
+    try:
+        return _provider().suggest_ceia(preferences, kcal, protein, carbs, fat)
+    except AIError:
+        return []
 
 
 def suggest_wildcard(

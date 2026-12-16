@@ -83,5 +83,6 @@ em **Assinatura** se o plano aparece, e teste cancelar pelo portal.
 - Atualizar Termos de uso (preço, renovação, cancelamento, reembolso e o prazo de 7 dias
   de arrependimento do Código de Defesa do Consumidor) e a Política de privacidade
   (o Stripe processa o pagamento, o Nootr não guarda dados de cartão).
-- Ligar de novo a confirmação de e-mail no Supabase, com SMTP próprio.
+- Configurar o SMTP próprio no Supabase (troca de senha). A confirmação de e-mail fica
+  desligada por decisão do dono.
 - O administrador (`ADMIN_EMAIL`) usa sem pagar. Se ele mudar, atualizar a variável.

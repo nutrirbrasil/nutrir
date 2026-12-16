@@ -2,6 +2,7 @@
 
 import { useEffect, useMemo, useRef, useState } from "react";
 import Image from "next/image";
+import Link from "next/link";
 import { nootrApi } from "@/lib/api";
 import { Icon } from "@/components/Icon";
 import type { Meal, NooConversation, NooDayView, NooMessage, NooReply } from "@/lib/types";
@@ -155,8 +156,11 @@ function TypingDots() {
   );
 }
 
+// Tem que ser igual ao fim de _CEIA_QUESTION em backend/app/routes/nootr/noo.py.
+const CEIA_QUESTION = "nova refeição (Ceia)?";
+
 export function NooChat({
-  token, preloaded, onApplied, meals = [], currentMeals = [], usageVersion = 0,
+  token, preloaded, onApplied, meals = [], currentMeals = [], usageVersion = 0, noDiet = false,
 }: {
   token: string;
   // Conversa que a página já buscou. Só vale pro token com que foi buscada.
@@ -171,6 +175,9 @@ export function NooChat({
   currentMeals?: Meal[];
   // Muda quando o ajuste manual gasta um uso de IA, o limite é o mesmo.
   usageVersion?: number;
+  // Sem dieta salva pra hoje: o Noo avisa e leva pra montagem, sem checklist
+  // nem campo de mensagem.
+  noDiet?: boolean;
 }) {
   const SUGGESTIONS = useMemo(() => buildSuggestions(meals), [meals]);
   const [messages, setMessages] = useState<NooMessage[]>([]);
@@ -370,7 +377,7 @@ export function NooChat({
   }, []);
 
   useEffect(() => {
-    if (!queued || loading || alreadyEatenIds === null) return;
+    if (!queued || loading || noDiet || alreadyEatenIds === null) return;
     setQueued(null);
     if (remaining <= 0) {
       if (queued.kind === "text") setText(queued.text);
@@ -413,7 +420,7 @@ export function NooChat({
   const outOfMessages = remaining <= 0 && !loading;
   // Antes de liberar a conversa de verdade, a pessoa precisa responder o
   // checklist inicial (quais refeições já fez hoje), ver alreadyEatenIds.
-  const needsChecklist = !loading && alreadyEatenIds === null;
+  const needsChecklist = !loading && !noDiet && alreadyEatenIds === null;
 
   return (
     <div className="card flex h-[calc(100dvh-17rem)] min-h-[360px] flex-col p-0 sm:h-[min(640px,calc(100dvh-23rem))]">
@@ -499,9 +506,15 @@ export function NooChat({
               <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
                 <p className="text-sm leading-relaxed text-nootr-white">
-                  Antes de mais nada, me conte quais refeições você já fez hoje.
+                  {noDiet
+                    ? "Você ainda não tem uma dieta salva para que eu possa ajudar."
+                    : "Antes de mais nada, me conte quais refeições você já fez hoje."}
                 </p>
-                {alreadyEatenIds === null ? (
+                {noDiet ? (
+                  <Link href="/dieta" className="btn-primary mt-3 block w-full py-2 text-center text-xs">
+                    Montar dieta
+                  </Link>
+                ) : alreadyEatenIds === null ? (
                   <>
                     {currentMeals.length > 0 && (
                       <div className="mt-3 space-y-1.5">
@@ -550,7 +563,7 @@ export function NooChat({
                 )}
               </div>
             </div>
-            {alreadyEatenIds !== null && (
+            {!noDiet && alreadyEatenIds !== null && (
               <div className="flex items-end gap-2">
                 <Image src="/noo-icon.png" alt="" width={24} height={24} className="mb-1 shrink-0" />
                 <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
@@ -564,7 +577,7 @@ export function NooChat({
           </>
         )}
 
-        {!loading && isEmpty && alreadyEatenIds !== null && (
+        {!loading && !noDiet && isEmpty && alreadyEatenIds !== null && (
           <div className="flex flex-wrap gap-2 pl-8">
             {SUGGESTIONS.map((s) => (
               <button key={s} type="button" onClick={() => send(s)} className="chip" disabled={outOfMessages}>
@@ -574,7 +587,7 @@ export function NooChat({
           </div>
         )}
 
-        {messages.map((m) =>
+        {messages.map((m, index) =>
           m.role === "user" ? (
             <div key={m.id} className="flex items-end justify-end gap-2">
               <div className="max-w-[85%] rounded-2xl rounded-br-sm bg-nootr-orange/90 px-3.5 py-2">
@@ -601,6 +614,18 @@ export function NooChat({
               <div className="max-w-[85%] rounded-2xl rounded-bl-sm bg-nootr-black px-3.5 py-2.5">
                 <p className="text-sm leading-relaxed text-nootr-white">{m.text}</p>
                 {isDayView(m.changes) && <DayView day={m.changes} />}
+                {/* Convite da Ceia (ver _CEIA_QUESTION no backend): só na última
+                    mensagem, enquanto a pessoa ainda não respondeu. */}
+                {index === messages.length - 1 && m.text.includes(CEIA_QUESTION) && !sending && (
+                  <div className="mt-3 flex gap-2">
+                    <button type="button" onClick={() => send("Sim")} className="btn-primary px-4 py-1.5 text-sm">
+                      Sim
+                    </button>
+                    <button type="button" onClick={() => send("Não")} className="btn-secondary px-4 py-1.5 text-sm">
+                      Não
+                    </button>
+                  </div>
+                )}
               </div>
             </div>
           )
@@ -622,67 +647,69 @@ export function NooChat({
         )}
       </div>
 
-      <footer className="border-t border-nootr-line px-3 py-3 sm:px-5 sm:py-3.5">
-        {error && <p className="mb-2 text-xs text-nootr-orangeSoft">{error}</p>}
+      {!noDiet && (
+        <footer className="border-t border-nootr-line px-3 py-3 sm:px-5 sm:py-3.5">
+          {error && <p className="mb-2 text-xs text-nootr-orangeSoft">{error}</p>}
 
-        {needsChecklist ? (
-          <p className="py-1 text-center text-xs text-nootr-faint">
-            {queued
-              ? "Responda o checklist acima e sua mensagem vai em seguida."
-              : "Responda o checklist acima pra começar a conversa."}
-          </p>
-        ) : outOfMessages ? (
-          <div className="rounded-lg bg-nootr-ember/25 px-3.5 py-3 text-center">
-            <p className="text-sm text-nootr-white">Você usou todos os seus usos de IA de hoje.</p>
-            <p className="mt-1 text-xs text-nootr-muted">
-              O limite renova amanhã, ou reinicie o Noo pra ganhar mais uma (só rende bônus algumas
-              vezes por dia).
+          {needsChecklist ? (
+            <p className="py-1 text-center text-xs text-nootr-faint">
+              {queued
+                ? "Responda o checklist acima e sua mensagem vai em seguida."
+                : "Responda o checklist acima pra começar a conversa."}
             </p>
-          </div>
-        ) : recorder.recording ? (
-          <RecordingBar seconds={recorder.seconds} onCancel={recorder.cancel} onSend={recorder.stop} />
-        ) : (
-          <form
-            onSubmit={(e) => {
-              e.preventDefault();
-              send(text);
-            }}
-            className="flex items-end gap-2"
-          >
-            <textarea
-              className="input-field max-h-32 min-h-[42px] resize-none py-2.5"
-              rows={1}
-              value={text}
-              disabled={sending}
-              aria-label="Mensagem para o Noo"
-              placeholder="Escreva aqui"
-              onChange={(e) => setText(e.target.value)}
-              onKeyDown={(e) => {
-                // Enter envia, Shift+Enter quebra linha (padrão de chat).
-                if (e.key === "Enter" && !e.shiftKey) {
-                  e.preventDefault();
-                  send(text);
-                }
+          ) : outOfMessages ? (
+            <div className="rounded-lg bg-nootr-ember/25 px-3.5 py-3 text-center">
+              <p className="text-sm text-nootr-white">Você usou todos os seus usos de IA de hoje.</p>
+              <p className="mt-1 text-xs text-nootr-muted">
+                O limite renova amanhã, ou reinicie o Noo pra ganhar mais uma (só rende bônus algumas
+                vezes por dia).
+              </p>
+            </div>
+          ) : recorder.recording ? (
+            <RecordingBar seconds={recorder.seconds} onCancel={recorder.cancel} onSend={recorder.stop} />
+          ) : (
+            <form
+              onSubmit={(e) => {
+                e.preventDefault();
+                send(text);
               }}
-            />
-            {recorder.canRecord && (
-              <button
-                type="button"
-                onClick={startRecording}
+              className="flex items-end gap-2"
+            >
+              <textarea
+                className="input-field max-h-32 min-h-[42px] resize-none py-2.5"
+                rows={1}
+                value={text}
                 disabled={sending}
-                aria-label="Gravar áudio para o Noo"
-                title="Falar em vez de digitar"
-                className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-orange/50 hover:text-nootr-orangeSoft disabled:opacity-50"
-              >
-                <Icon name="mic" size={18} />
+                aria-label="Mensagem para o Noo"
+                placeholder="Escreva aqui"
+                onChange={(e) => setText(e.target.value)}
+                onKeyDown={(e) => {
+                  // Enter envia, Shift+Enter quebra linha (padrão de chat).
+                  if (e.key === "Enter" && !e.shiftKey) {
+                    e.preventDefault();
+                    send(text);
+                  }
+                }}
+              />
+              {recorder.canRecord && (
+                <button
+                  type="button"
+                  onClick={startRecording}
+                  disabled={sending}
+                  aria-label="Gravar áudio para o Noo"
+                  title="Falar em vez de digitar"
+                  className="shrink-0 rounded-lg border border-nootr-line px-3 py-2.5 text-nootr-muted transition-colors hover:border-nootr-orange/50 hover:text-nootr-orangeSoft disabled:opacity-50"
+                >
+                  <Icon name="mic" size={18} />
+                </button>
+              )}
+              <button type="submit" disabled={sending || !text.trim()} className="btn-primary shrink-0 px-4 py-2.5">
+                {sending ? "…" : "Enviar"}
               </button>
-            )}
-            <button type="submit" disabled={sending || !text.trim()} className="btn-primary shrink-0 px-4 py-2.5">
-              {sending ? "…" : "Enviar"}
-            </button>
-          </form>
-        )}
-      </footer>
+            </form>
+          )}
+        </footer>
+      )}
     </div>
   );
 }

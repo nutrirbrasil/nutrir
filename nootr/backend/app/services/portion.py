@@ -8,6 +8,7 @@ Os pesos por unidade são aproximações de porções caseiras típicas, o objet
 devolve None e o chamador decide o fallback.
 """
 import re
+from functools import lru_cache
 import unicodedata
 
 
@@ -23,7 +24,36 @@ def _normalize(text: str) -> str:
         lambda m: str(round(int(m.group(1)) / int(m.group(2)), 4)),
         text,
     )
-    return re.sub(r"[^a-z0-9. ]", " ", text)
+    # Vírgula decimal ("1,5 kg", "0,5 l"): sem isto ela virava espaço e "1,5 kg"
+    # era lido como "5 kg".
+    text = re.sub(r"(?<=\d),(?=\d)", ".", text)
+    text = re.sub(r"[^a-z0-9. ]", " ", text)
+    text = re.sub(r"\blong\s*neck(s?)\b", r"longneck\1", text)
+    # "Dúzia" é contagem: "meia dúzia de ovos" -> "6 unidades de ovos".
+    text = re.sub(r"\bmeia\s+duzia\b", "6 unidades", text)
+    text = re.sub(
+        r"\b(\d+(?:\.\d+)?|um|uma|duas)\s+duzias?\b",
+        lambda m: f"{_to_number(m.group(1)) * 12:g} unidades",
+        text,
+    )
+    # "1 e meio", "um e meio", "2 colheres de sopa e meia", "2 e 1/2 xícaras".
+    half = r"(?:mei[oa]|0\.5)(?![a-z0-9.])"
+    number = r"\b(\d+(?:\.\d+)?|um|uma|dois|duas|tres|quatro|cinco)"
+    text = re.sub(
+        number + r"\s+e\s+" + half,
+        lambda m: f"{_to_number(m.group(1)) + 0.5:g}",
+        text,
+    )
+    text = re.sub(
+        number + r"(\s+[a-z]+(?:\s+de\s+(?:sopa|cha|sobremesa|cafe))?)\s+e\s+" + half,
+        lambda m: f"{_to_number(m.group(1)) + 0.5:g}{m.group(2)}",
+        text,
+    )
+    return text
+
+
+def _to_number(word: str) -> float:
+    return float(_WORD_QTY.get(word, word))
 
 
 # Quantidades escritas por extenso (frações e inteiros comuns).
@@ -54,6 +84,14 @@ _UNIT_GRAMS = {
     "punhado": 30, "punhados": 30,
     "lata": 350, "latas": 350,
     "filet": 120, "file": 120, "files": 120,
+    "fio": 5, "fios": 5,  # fio de azeite/óleo/mel
+    "taca": 150, "tacas": 150,
+    "longneck": 330, "longnecks": 330,
+    "tulipa": 300, "tulipas": 300,
+    "caneca": 300, "canecas": 300,
+    "tigela": 250, "tigelas": 250,
+    "escumadeira": 90, "escumadeiras": 90,
+    "pegador": 110, "pegadores": 110,
 }
 
 # Ajustes de colher por qualificador.
@@ -355,10 +393,12 @@ _SACHE_OVERRIDE = {
 
 def _match_keyword_table(combined: str, table: dict[str, float]) -> float | None:
     """Busca a primeira chave da tabela que aparece em `combined`, respeitando
-    limite de palavra (evita, ex: "pera" bater dentro de "temperado")."""
+    limite de palavra (evita, ex: "pera" bater dentro de "temperado"). Vale
+    também o plural ("ovos", "bananas"), comparado palavra a palavra."""
+    singular = " ".join(_singular_word(w) for w in combined.split())
     for keyword, grams in table.items():
         pattern = r"\s+".join(re.escape(w) for w in keyword.split())
-        if re.search(rf"\b{pattern}\b", combined):
+        if re.search(rf"\b{pattern}\b", combined) or re.search(rf"\b{pattern}\b", singular):
             return grams
     return None
 
@@ -410,6 +450,13 @@ def _parse_quantity_and_unit(text: str, food_hint: str = "") -> tuple[float, str
             if resolved is not None:
                 grams, key = resolved
                 return _WORD_QTY[tok], key, grams
+
+    # Só o número ("2", "duas"): é contagem do próprio alimento.
+    bare = norm.strip()
+    if bare in _WORD_QTY or re.fullmatch(r"\d+(?:\.\d+)?", bare):
+        resolved = _resolve_unit("unidade", norm, None, hint_norm)
+        if resolved is not None and _to_number(bare) <= 30:
+            return _to_number(bare), "unidade", resolved[0]
 
     # 3) O próprio nome do alimento como unidade: "1 bombom", "2 bananas",
     # "dois ovos". Sem isso a quantidade não era reconhecida e quem chama
@@ -483,6 +530,14 @@ _UNIT_LABELS: dict[str, tuple[str, str]] = {
     "tablete": ("tablete", "tabletes"),
     "sache": ("sachê", "sachês"),
     "scoop": ("scoop", "scoops"),
+    "fio": ("fio", "fios"),
+    "taca": ("taça", "taças"),
+    "longneck": ("long neck", "long necks"),
+    "tulipa": ("tulipa", "tulipas"),
+    "caneca": ("caneca", "canecas"),
+    "tigela": ("tigela", "tigelas"),
+    "escumadeira": ("escumadeira", "escumadeiras"),
+    "pegador": ("pegador", "pegadores"),
 }
 
 # Unidades "de gente": não faz sentido meia unidade (meio ovo, meia fatia),
@@ -493,6 +548,14 @@ _WHOLE_STEP_UNITS = {"unidade", "fatia", "pedaco", "bola", "barra", "tablete", "
 # Unidades de peso/volume puro (não são "medida caseira" de verdade, só
 # gramas/ml disfarçados), nesse caso não há o que preservar além do número.
 _WEIGHT_UNITS = {"g", "kg", "ml", "l"}
+
+
+@lru_cache(maxsize=2048)
+def is_whole_unit(text: str, food_hint: str = "") -> bool:
+    """True quando a quantidade é contada em unidades inteiras (ovo, fatia de
+    pão, bola de sorvete): não faz sentido ajustar de grama em grama."""
+    parsed = _parse_quantity_and_unit(text, food_hint)
+    return parsed is not None and parsed[1] in _WHOLE_STEP_UNITS
 
 
 def _round_plain_grams(grams: float) -> float:
@@ -622,6 +685,14 @@ _GENERIC_UNIT_KEYS = {
     "pote": "pote", "potes": "pote",
     "punhado": "punhado", "punhados": "punhado",
     "lata": "lata", "latas": "lata",
+    "fio": "fio", "fios": "fio",
+    "taca": "taca", "tacas": "taca",
+    "longneck": "longneck", "longnecks": "longneck",
+    "tulipa": "tulipa", "tulipas": "tulipa",
+    "caneca": "caneca", "canecas": "caneca",
+    "tigela": "tigela", "tigelas": "tigela",
+    "escumadeira": "escumadeira", "escumadeiras": "escumadeira",
+    "pegador": "pegador", "pegadores": "pegador",
 }
 
 
@@ -664,7 +735,7 @@ def _resolve_unit(unit: str, full_norm: str, after_index: int | None, hint_norm:
     if unit in ("tablete", "tabletes"):
         g = _match_keyword_table(combined, _UNIT_OVERRIDE_BY_FOOD)
         return (g, "tablete") if g is not None else None
-    if unit in ("scoop", "scoops"):
+    if unit in ("scoop", "scoops", "medidor", "medidores", "dose", "doses"):
         # "Scoop" é a medida de verdade pra suplemento em pó (whey, albumina,
         # creatina), mesma tabela de unidade: "1 scoop de whey" == "1 unidade".
         g = _match_keyword_table(combined, _UNIT_OVERRIDE_BY_FOOD)

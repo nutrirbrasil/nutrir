@@ -138,6 +138,9 @@ body {
   .prose-legal {
     @apply space-y-4 text-sm leading-relaxed text-nootr-muted;
   }
+  .prose-legal ul {
+    @apply list-disc space-y-1 pl-5;
+  }
   .prose-legal h2 {
     @apply pt-4 font-display text-xl italic text-nootr-white;
   }

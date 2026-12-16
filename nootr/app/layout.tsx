@@ -4,6 +4,7 @@ import Link from "next/link";
 import { headers } from "next/headers";
 import { Hanken_Grotesk, Fraunces, IBM_Plex_Mono } from "next/font/google";
 import "./globals.css";
+import { SUPPORT_EMAIL, SUPPORT_MAILTO } from "@/lib/support";
 import { Navbar } from "@/components/Navbar";
 import { BottomNav } from "@/components/BottomNav";
 import { AuthProvider } from "@/components/AuthProvider";
@@ -84,9 +85,15 @@ export default function RootLayout({ children }: { children: React.ReactNode }) 
                 <Link href="/privacidade" className="tap transition-colors hover:text-nootr-white">
                   Política de privacidade
                 </Link>
-                <Link href="/suporte" className="tap transition-colors hover:text-nootr-white">
-                  Fale com a gente
-                </Link>
+                {variant === "app" ? (
+                  <Link href="/suporte" className="tap transition-colors hover:text-nootr-white">
+                    Fale com a gente
+                  </Link>
+                ) : (
+                  <a href={SUPPORT_MAILTO} className="tap transition-colors hover:text-nootr-white">
+                    {SUPPORT_EMAIL}
+                  </a>
+                )}
                 <CookiePreferencesButton />
               </nav>
               <p>© {new Date().getFullYear()} Nootr. Todos os direitos reservados.</p>

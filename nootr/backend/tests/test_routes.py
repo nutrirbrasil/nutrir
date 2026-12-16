@@ -186,7 +186,7 @@ def test_day_topup_blocked_by_allergy(client, fake_day_plan, monkeypatch):
     # Este teste é sobre a barreira de alergia na sugestão da IA; o passo
     # determinístico de proteína (limiar zero aqui) adicionaria frango e
     # apareceria em topup_applied de forma legítima.
-    monkeypatch.setattr(day_topup, "_try_protein_fallback", lambda *a, **k: None)
+    monkeypatch.setattr(day_topup, "_close_with_additions", lambda *a, **k: None)
     monkeypatch.setattr(repository, "get_preferences", lambda user: {
         "pantry": [], "allergies": ["amendoim"], "dislikes": [], "likes": [], "notes": "",
     })
@@ -1762,3 +1762,43 @@ def test_outras_opcoes_so_traz_a_mesma_funcao(client, monkeypatch):
     assert "frango" in names and "ovo" in names
     assert "arroz" not in names and "ervilha" not in names
     assert roles == ["proteína"]
+
+
+def test_missing_protein_offers_whey_yogurt_only_with_yogurt_or_whey_at_home(client, monkeypatch):
+    def prefs_with(pantry):
+        return lambda user: {"pantry": pantry, "allergies": [], "dislikes": [], "likes": [], "notes": ""}
+
+    monkeypatch.setattr(repository, "get_preferences", prefs_with(["Whey protein", "Batata doce cozida"]))
+    resp = client.get("/nootr/substitutions/missing-food-options", params={"food_name": "peito de frango grelhado"})
+    names = [m["name"].lower() for m in resp.json()["pantry_matches"]]
+    assert "iogurte com whey" in names
+
+    monkeypatch.setattr(repository, "get_preferences", prefs_with(["Batata doce cozida", "Macarrão cozido"]))
+    resp = client.get("/nootr/substitutions/missing-food-options", params={"food_name": "peito de frango grelhado"})
+    names = [m["name"].lower() for m in resp.json()["pantry_matches"]]
+    assert "iogurte com whey" not in names
+
+
+def test_alternatives_drop_absurdly_large_portions(client, monkeypatch):
+    from backend.app.services import ai
+    monkeypatch.setattr(repository, "get_preferences", lambda user: None)
+    # com 238 kcal de âncora, o iogurte natural puro viraria quase 470 g
+    monkeypatch.setattr(ai, "suggest_substitutes", lambda missing, prefs, **kw: ["iogurte natural", "ovo cozido"])
+    resp = client.post(
+        "/nootr/substitutions/alternatives", json={"missing_food_name": "peito de frango grelhado", "anchor_kcal": 238},
+    )
+    assert resp.status_code == 200
+    for item in resp.json()["suggestions"]:
+        assert item["grams"] <= 400
+
+
+def test_alternatives_never_offer_plain_oil_for_a_real_food(client, monkeypatch):
+    from backend.app.services import ai
+    monkeypatch.setattr(repository, "get_preferences", lambda user: None)
+    monkeypatch.setattr(ai, "suggest_substitutes", lambda missing, prefs, **kw: ["azeite de oliva", "castanha de caju", "abacate"])
+    resp = client.post(
+        "/nootr/substitutions/alternatives", json={"missing_food_name": "pasta de amendoim", "anchor_kcal": 88},
+    )
+    assert resp.status_code == 200
+    names = [item["name"].lower() for item in resp.json()["suggestions"]]
+    assert names and not any("azeite" in n for n in names)

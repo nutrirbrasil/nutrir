@@ -25,3 +25,15 @@ def _no_real_gemini_calls(monkeypatch):
         raise httpx.ConnectError("chamada real ao Gemini bloqueada nos testes")
 
     monkeypatch.setattr(httpx, "post", _blocked)
+
+
+@pytest.fixture(autouse=True)
+def _no_real_claude_calls(monkeypatch):
+    """Mesma regra para o Claude: o SDK usa outro cliente HTTP (não o httpx
+    acima), então o bloqueio é no ponto onde o cliente é criado."""
+    from backend.app.services.ai import claude
+
+    def _blocked(api_key):
+        raise RuntimeError("chamada real ao Claude bloqueada nos testes")
+
+    monkeypatch.setattr(claude, "_get_client", _blocked)

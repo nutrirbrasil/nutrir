@@ -35,6 +35,9 @@ export default function LoginPage() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
   const [info, setInfo] = useState("");
+  // Cadastro feito, esperando a pessoa clicar no link: no lugar de "Criar conta"
+  // fica o botão de reenviar.
+  const [awaitingEmail, setAwaitingEmail] = useState(false);
 
   const emailStep = mode === "signup" && !emailConfirmed;
   const passwordStep = mode === "signup" && emailConfirmed;
@@ -88,7 +91,11 @@ export default function LoginPage() {
         // Mesma resposta exista a conta ou não, pra ninguém descobrir quem tem cadastro.
         setInfo("Se existir uma conta com esse e-mail, o link chega em instantes. Olhe também o spam.");
       } else if (mode === "signup") {
-        const { data, error } = await supabase.auth.signUp({ email, password });
+        const { data, error } = await supabase.auth.signUp({
+          email,
+          password,
+          options: { emailRedirectTo: `${window.location.origin}/` },
+        });
         if (error) throw error;
         // Com "confirmar e-mail" ligado, o Supabase não devolve erro para e-mail já
         // cadastrado: responde como se tivesse criado, mas sem nenhuma identidade.
@@ -97,7 +104,8 @@ export default function LoginPage() {
         } else if (data.session) {
           router.push("/");
         } else {
-          setInfo("Conta criada. Confirme seu e-mail para entrar.");
+          setAwaitingEmail(true);
+          setInfo("Conta criada. Enviamos um link para o seu e-mail: confirme para entrar. Olhe também o spam.");
         }
       } else {
         const { error } = await supabase.auth.signInWithPassword({ email, password });
@@ -111,7 +119,21 @@ export default function LoginPage() {
     }
   }
 
+  async function resendConfirmation() {
+    setError("");
+    setLoading(true);
+    const { error } = await supabase.auth.resend({
+      type: "signup",
+      email,
+      options: { emailRedirectTo: `${window.location.origin}/` },
+    });
+    setLoading(false);
+    if (error) setError(authErrorMessage(error));
+    else setInfo("E-mail reenviado. Olhe também o spam.");
+  }
+
   function editEmail() {
+    setAwaitingEmail(false);
     setEmailConfirmed(false);
     setPassword("");
     setConfirmation("");
@@ -237,9 +259,15 @@ export default function LoginPage() {
         {error && <p role="alert" className="text-sm text-nootr-orangeSoft">{error}</p>}
         {info && <p role="status" className="text-sm text-nootr-gold">{info}</p>}
 
-        <button type="submit" disabled={loading} className="btn-primary w-full py-3">
-          {loading ? "Processando…" : emailStep ? "Continuar" : COPY[mode].submit}
-        </button>
+        {awaitingEmail ? (
+          <button type="button" onClick={resendConfirmation} disabled={loading} className="btn-secondary w-full py-3">
+            {loading ? "Processando…" : "Reenviar e-mail"}
+          </button>
+        ) : (
+          <button type="submit" disabled={loading} className="btn-primary w-full py-3">
+            {loading ? "Processando…" : emailStep ? "Continuar" : COPY[mode].submit}
+          </button>
+        )}
       </form>
 
       <button

@@ -46,9 +46,10 @@ _DIET_DOC_FOOD_SCHEMA = {
         "properties": {
             "name": {"type": "STRING"},
             "quantity": {"type": "STRING"},
+            "grams": {"type": "NUMBER"},
             "dish_name": {"type": "STRING"},
         },
-        "required": ["name", "quantity"],
+        "required": ["name", "quantity", "grams"],
     },
 }
 
@@ -64,6 +65,10 @@ _DIET_SCHEMA = {
         "required": ["meal", "foods"],
     },
 }
+
+
+def _has_audio(contents: list[dict]) -> bool:
+    return any("inline_data" in part for item in contents for part in item.get("parts", []))
 
 
 def _generate_from_contents(
@@ -89,6 +94,13 @@ def _generate_from_contents(
     tem UMA resposta certa (o que a pessoa falou), então usa 0.0: qualquer
     grau de "criatividade" aí é a própria definição de alucinar."""
     settings = get_settings()
+    # Com IA_PROVIDER=claude, só o texto vai pro Claude: ele não recebe áudio,
+    # então a transcrição (parte com inline_data) continua aqui, no Gemini.
+    # Os prompts e o tratamento das respostas são os mesmos nos dois.
+    if getattr(settings, "ia_provider", "gemini").lower() == "claude" and not _has_audio(contents):
+        from backend.app.services.ai import claude
+        return claude.generate(contents, schema, system_instruction, timeout, allow_empty)
+
     if not settings.gemini_api_key:
         raise AIError("Gemini não configurado: defina GEMINI_API_KEY em nootr/.env")
 
@@ -253,6 +265,8 @@ padrão por tipo de refeição para quando o documento não especifica.
 pertence exclusivamente à refeição em que o documento o lista. Se o layout da tabela for confuso, \
 releia com cuidado a qual refeição cada linha pertence antes de decidir.
 {{RULES}}
+     * "grams": o peso total em gramas (ou ml) que "quantity" representa ("2 col. sopa de arroz" -> \
+30, "1 fio de azeite" -> 5). Se o documento já traz o peso, use o do documento; 0 se não houver como saber.
      * "dish_name": preencha SÓ quando esse item de comida for resultado de você ter DECOMPOSTO um \
 prato composto (ver regra de decomposição acima), coloque o nome original do prato tal como o \
 documento o descreveu (ex: "Canja de galinha"), usando o MESMO texto exato em TODOS os ingredientes \
@@ -333,7 +347,7 @@ def parse_diet_document(text: str) -> dict:
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
 
     menus = []
     for menu_raw in data.get("menus", []) or []:
@@ -346,7 +360,10 @@ def parse_diet_document(text: str) -> dict:
                 fqty = str(f.get("quantity", "")).strip() or "1 porção"
                 fdish = str(f.get("dish_name", "")).strip()
                 if fname:
-                    foods.append({"name": fname, "quantity": fqty, "dish_name": fdish})
+                    foods.append({
+                        "name": fname, "quantity": fqty, "dish_name": fdish,
+                        "grams": _positive_grams(f.get("grams")),
+                    })
             if name and foods:
                 meals.append({"meal": name, "time": str(m.get("time", "")).strip(), "foods": foods})
         if not meals:
@@ -539,7 +556,7 @@ def generate_diet(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
 
     meals = []
     for m in data.get("meals", []) or []:
@@ -628,8 +645,44 @@ def suggest_substitutes(
     try:
         items = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
     return [str(x).strip() for x in items if isinstance(items, list) and str(x).strip()][:8]
+
+
+_CEIA_SCHEMA = {
+    "type": "ARRAY",
+    "items": {
+        "type": "OBJECT",
+        "properties": {"name": {"type": "STRING"}, "quantity": {"type": "STRING"}},
+        "required": ["name", "quantity"],
+    },
+}
+
+# Curto de propósito (poucos tokens): a conta fina de calorias é refeita no código.
+_CEIA_PROMPT = """Usando SOMENTE itens desta despensa: {pantry}.
+Monte uma ceia (refeição leve depois do jantar) de 2 a 4 itens que combinem entre si, com cerca de \
+{kcal} kcal, {protein}g de proteína, {carbs}g de carboidrato e {fat}g de gordura. Porção em medida \
+caseira (ex: "1 pote", "2 fatias", "1 colher de sopa").
+Nunca use: {allergies}. Não gosta: {dislikes}. Condições: {notes}.
+Responda só o JSON: lista de {{"name", "quantity"}}."""
+
+
+def suggest_ceia(preferences: dict, kcal: float, protein: float, carbs: float, fat: float) -> list[dict]:
+    prompt = _CEIA_PROMPT.format(
+        pantry=", ".join(preferences.get("pantry") or []),
+        kcal=round(kcal), protein=round(max(protein, 0)), carbs=round(max(carbs, 0)), fat=round(max(fat, 0)),
+        allergies=_restrictions_text(preferences),
+        dislikes=", ".join(preferences.get("dislikes") or []) or "nada",
+        notes=preferences.get("notes") or "nenhuma",
+    )
+    try:
+        items = json.loads(_generate(prompt, _CEIA_SCHEMA))
+    except json.JSONDecodeError as exc:
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
+    return [
+        {"name": str(i.get("name", "")).strip(), "quantity": str(i.get("quantity", "")).strip()}
+        for i in items if isinstance(items, list) and isinstance(i, dict) and str(i.get("name", "")).strip()
+    ][:4]
 
 
 _WILDCARD_SCHEMA = {
@@ -684,7 +737,7 @@ def suggest_wildcard(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
     food = str(data.get("food", "")).strip()
     return food or None
 
@@ -822,7 +875,7 @@ def suggest_day_topup(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
 
     changes = []
     for c in (data.get("changes") or []):
@@ -866,12 +919,21 @@ def resolve_common_variant(query: str, candidates: list[str], country: str) -> s
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
     choice = str(data.get("choice", "")).strip()
     return choice if choice in candidates else None
 
 
 # ---------- Noo (o chat do Nootr) ----------
+
+def _positive_grams(value) -> float | None:
+    """Peso estimado pela IA, ou None quando ausente ou fora do razoável."""
+    try:
+        grams = float(value)
+    except (TypeError, ValueError):
+        return None
+    return grams if 0 < grams <= 3000 else None
+
 
 _NOO_SCHEMA = {
     "type": "OBJECT",
@@ -888,16 +950,23 @@ _NOO_SCHEMA = {
                     # resto dos casos.
                     "time": {"type": "STRING"},
                     "skipped": {"type": "ARRAY", "items": {"type": "STRING"}},
+                    "restore": {"type": "BOOLEAN"},
                     "added": {
                         "type": "ARRAY",
                         "items": {
                             "type": "OBJECT",
-                            "properties": {"name": {"type": "STRING"}, "quantity": {"type": "STRING"}},
-                            "required": ["name", "quantity"],
+                            "properties": {
+                                "name": {"type": "STRING"},
+                                "quantity": {"type": "STRING"},
+                                # Peso da quantidade dita, usado quando a medida
+                                # caseira não está nas tabelas de portion.py.
+                                "grams": {"type": "NUMBER"},
+                            },
+                            "required": ["name", "quantity", "grams"],
                         },
                     },
                 },
-                "required": ["meal", "time", "skipped", "added"],
+                "required": ["meal", "time", "skipped", "added", "restore"],
             },
         },
         "already_eaten": {"type": "ARRAY", "items": {"type": "STRING"}},
@@ -948,14 +1017,22 @@ COMO O DIA ESTÁ AGORA: {current}
 REFEIÇÕES QUE ELA JÁ CONFIRMOU TER COMIDO HOJE: {already_eaten_known}
 
 SOBRE A PESSOA
-Alergias (NUNCA sugerir nem manter): {allergies}
+Alergias e restrições (NUNCA sugerir, nem como ideia na conversa, nem manter): {allergies}
+(Isso vale pro que VOCÊ propõe. Se a própria pessoa disser que comeu ou vai comer algo da lista, registre \
+normalmente em "changes" e avise na reply, com cuidado, que aquilo está na lista de alergias dela. Nunca \
+se recuse a registrar o que ela comeu.)
+Uma dieta vegetariana vale mesmo que a tabela acima tenha carne: nunca ofereça carne, ave ou peixe a quem \
+é vegetariano.
 Não gosta: {dislikes}
 Gosta / costuma ter em casa: {pantry}
 Observações/condições médicas: {notes}
 
 O QUE VOCÊ DEVOLVE
-- `reply`: sua resposta pra pessoa. Quando você mexer no dia, diga O QUE mudou e POR QUÊ, citando \
-alimento e refeição ("aumentei o arroz do jantar pra repor o carboidrato do pão"). Não liste \
+- `reply`: sua resposta pra pessoa. Quando você mexer no dia, diga só O QUE ELA CONTOU que mudou, citando \
+alimento e refeição ("tirei o pão do seu café"). NUNCA diga quais OUTROS alimentos ou refeições foram \
+aumentados, reduzidos ou redistribuídos: quem faz isso é o app, depois da sua resposta, e ele mesmo mostra. \
+O ajuste vale NA HORA, mesmo para o que ela ainda vai comer: nunca diga que o dia será ajustado depois, \
+"quando" ou "assim que" ela comer. Não liste \
 números de macro por conta própria, a pessoa já vê na tela. Se ela PERGUNTAR calorias ou macros de um \
 alimento, de uma refeição ou do dia, responda com os valores EXATOS de "DIETA DE HOJE" e "COMO O DIA \
 ESTÁ AGORA", sem estimar, sem recalcular de cabeça e sem dizer "aproximadamente".
@@ -966,18 +1043,28 @@ ESTÁ AGORA", sem estimar, sem recalcular de cabeça e sem dizer "aproximadament
 casos devolva string vazia.
   * "skipped": nomes EXATOS de alimentos daquela refeição que ela não vai comer (lista vazia se \
 nenhum).
+  * "restore": true quando ela pede pra DESFAZER a mudança de uma refeição ou voltar ao que estava \
+planejado nela ("desfaz", "vou jantar o planejado", "esquece o que falei do almoço"), OU quando está \
+CORRIGINDO algo que ela mesma disse antes sobre aquela refeição ("errei, foram só 2 colheres a mais", "na \
+verdade foram 3 fatias"). Com true, o app parte da refeição ORIGINAL (que você não vê nesta tabela), e \
+"skipped"/"added" descrevem tudo que muda em relação a ela: só desfazer = os dois VAZIOS; correção = em \
+"added" a quantidade já corrigida (e em "skipped" o que continua não sendo comido). Nunca remonte a refeição \
+original de cabeça nem copie outra. Nos demais casos, false.
   * Se ela disser a quantidade TOTAL de um alimento que já está planejado naquela refeição ("só 120ml de leite", "apenas um ovo", "comi só metade do arroz"), esse alimento planejado entra TAMBÉM em "skipped" (senão a quantidade dela é SOMADA à planejada, ex: 200ml planejados + 120ml = 320ml, errado) e a quantidade que ela disse vai em "added".
+  * Se ela DESCREVE o que comeu numa refeição ("almocei arroz, feijão, bife e salada", "no café comi pão com ovo") sem dizer "a mais" ou "também", os alimentos planejados daquela refeição que ela NÃO citou entram em "skipped" (o bife entrou no lugar do frango, então o frango sai). O que ela citou e já está planejado, sem dizer outra quantidade, fica como está: não entra em "skipped" nem em "added".
   * "added": o que entra no lugar (ou a mais), com quantidade em medida caseira. Lista vazia se nada \
 entra. Use o nome ESPECÍFICO que ela usou, nunca troque por uma categoria mais genérica (ex: ela disse \
 "danoninho" -> "name" é "danoninho", NUNCA "iogurte" ou "iogurte natural", são produtos diferentes com \
-calorias diferentes). A quantidade tem que VIR DELA, você NUNCA inventa: se ela não disse nada sobre a quantidade daquele \
+calorias diferentes). "grams" é o peso total, em gramas ou ml, do que "quantity" representa ("2 long \
+necks" -> 660, "1 fio de azeite" -> 5, "3 coxinhas" -> 240); 0 quando "quantity" for vazio. É só a conversão \
+da medida dela, não é licença pra supor quantidade. A quantidade tem que VIR DELA, você NUNCA inventa: se ela não disse nada sobre a quantidade daquele \
 alimento ("comi pizza", "tomei whey"), devolva "quantity" como string VAZIA pra esse item e PERGUNTE na \
 `reply` quanto ela comeu, citando o nome do alimento ("quantas fatias de pizza?"). Não vale supor a \
 "porção comum", nem "1 unidade", nem "1 porção": chutar errado desregula o dia inteiro dela. Só preencha \
 "quantity" com o que ela EFETIVAMENTE disse ou dá pra deduzir da própria fala dela (ex: "comi um ovo" -> \
-"1 unidade"; "duas fatias de pizza" -> "2 fatias"; "um copo de leite" -> "1 copo"; "meio prato de arroz" \
+"1 unidade"; "duas fatias de pizza" -> "2 fatias"; "um copo de leite" -> "1 copo"; "1 taça de vinho" -> "1 taça" (copo, taça, lata, concha, fatia e prato JÁ são medidas, NUNCA pergunte os ml ou os gramas depois delas); "meio prato de arroz" \
 -> "meio prato"; "comi um pão francês"/"um pão cacetinho"/"um pãozinho" -> "1 unidade", NÃO pergunte o \
-tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo). CUIDADO com "substituí X por \
+tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo; mas SEM número nem "um"/"uma" ("comi bife no lugar do frango", "comi coxinha") ela não disse quantidade: "quantity" vazio; "comi um hambúrguer"/"1 hambúrguer simples" -> "1 unidade", e um tamanho dito por ela também é quantidade: "uma porção pequena de batata frita" -> "1 porção pequena", "um prato fundo de sopa" -> "1 prato fundo". Contagem ou tamanho NÃO são "sem quantidade": só pergunte quando ela não disse NENHUMA medida daquele alimento). CUIDADO com "substituí X por \
 Y"/"troquei X por Y"/"no lugar do X vou comer Y" sem \
 quantidade de Y: NÃO assuma que Y veio na mesma quantidade que X tinha, isso também é chute, a pessoa \
 pode ter comido mais ou menos, MESMO que pareça uma troca direta de um produto pelo "equivalente" dele \
@@ -1036,9 +1123,11 @@ aparece ali. Se ela disser que algo não apareceu ou não foi feito, ACREDITE ne
 sua resposta anterior pode não ter aplicado de verdade.
 5. Conversa que não mexe no dia (dúvida, "obrigado", pergunta sobre um alimento) devolve \
 `changes` vazio. Responda normalmente, você é a IA do app e pode falar de nutrição.
-6. NUNCA inclua um alimento da lista de alergias, é segurança. Considere as condições médicas.
+6. NUNCA inclua por conta própria um alimento da lista de alergias, é segurança. Considere as condições \
+médicas.
 7. Alimento sempre atômico da tabela TACO, nunca prato pronto.
-8. Se ela quiser comer algo que não cabe em NENHUMA refeição da tabela (ex: uma sobremesa depois \
+8. Sobremesa do almoço ou do jantar ("de sobremesa na janta") entra NA PRÓPRIA refeição, nunca numa \
+refeição nova. Se ela quiser comer algo que não cabe em NENHUMA refeição da tabela (ex: uma sobremesa depois \
 da última refeição do dia, um lanche fora de todos os horários), crie uma refeição NOVA: dê um nome \
 natural ("Ceia", "Sobremesa"), preencha "time" (depois do horário da última refeição do dia), \
 "skipped" vazio (não existe nada pra tirar de uma refeição que não existia) e o que ela quer em \
@@ -1167,7 +1256,7 @@ def noo_chat(
     try:
         data = json.loads(raw)
     except json.JSONDecodeError as exc:
-        raise AIError(f"JSON inválido do Gemini: {exc}") from exc
+        raise AIError(f"JSON inválido da IA: {exc}") from exc
 
     changes = []
     for c in data.get("changes") or []:
@@ -1178,12 +1267,17 @@ def noo_chat(
             "meal": meal,
             "time": str(c.get("time", "")).strip(),
             "skipped": [str(s).strip() for s in (c.get("skipped") or []) if str(s).strip()],
+            "restore": bool(c.get("restore")),
             "added": [
                 # Quantidade vazia é um sinal válido (ver regra 11 do prompt):
                 # o Noo não sabia que quantidade assumir e já perguntou na
                 # `reply`, NÃO force um "1 porção" aqui, quem chama (noo.py)
                 # decide não aplicar esse item enquanto a pessoa não responder.
-                {"name": str(a.get("name", "")).strip(), "quantity": str(a.get("quantity", "")).strip()}
+                {
+                    "name": str(a.get("name", "")).strip(),
+                    "quantity": str(a.get("quantity", "")).strip(),
+                    "grams": _positive_grams(a.get("grams")),
+                }
                 for a in (c.get("added") or []) if str(a.get("name", "")).strip()
             ],
         })
