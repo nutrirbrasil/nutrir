@@ -44,7 +44,7 @@ def test_only_the_oil_changes_and_in_ml_when_a_spoon_is_too_big():
     changed = _changed(meals, result["adjusted_meals"])
     assert list(changed) == ["Azeite de oliva"]
     assert changed["Azeite de oliva"]["quantity"].endswith("ml")
-    assert abs(result["remaining_fat_g"]) <= diet_engine.MACRO_TOLERANCE_G
+    assert abs(result["remaining_fat_g"]) <= diet_engine.FAT_TOLERANCE_G
 
 
 def test_food_counted_in_units_is_never_turned_into_grams():

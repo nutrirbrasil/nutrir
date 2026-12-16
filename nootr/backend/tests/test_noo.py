@@ -5,7 +5,7 @@ from fastapi.testclient import TestClient
 from backend.app.main import app
 from backend.app.auth import CurrentUser, get_current_user
 from backend.app.data.taco import load_taco_foods
-from backend.app.services import ai, food_matcher, repository
+from backend.app.services import ai, diet_engine, food_matcher, repository
 from backend.app.services.nutrition import scale_food
 
 
@@ -235,15 +235,19 @@ def test_reply_admits_the_gap_when_day_still_closes_off_target(client, monkeypat
     assert "20g de proteína abaixo da meta" in reply
 
 
-def test_reply_admits_fat_gap_above_and_below_two_grams(client, monkeypatch):
+def test_reply_admits_fat_gap_above_and_below_four_grams(client, monkeypatch):
     _force_day_gap(monkeypatch, calories=0.0, protein=0.0, fat=8.0)
     _skip_cafe_pao(monkeypatch)
     reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
     assert "8g de gordura abaixo da meta" in reply
-    _force_day_gap(monkeypatch, calories=0.0, protein=-4.0, fat=-3.0)
+    _force_day_gap(monkeypatch, calories=0.0, protein=-4.0, fat=-6.0)
     reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
     assert "4g de proteína acima da meta" in reply
-    assert "3g de gordura acima da meta" in reply
+    assert "6g de gordura acima da meta" in reply
+    # 3 g de gordura fica dentro da folga de 4 g: sem aviso
+    _force_day_gap(monkeypatch, calories=0.0, protein=0.0, fat=-3.0)
+    reply = client.post("/nootr/noo", json={"text": "não comi o pão"}).json()["reply"]
+    assert "gordura" not in reply
 
 
 def test_reply_does_not_add_gap_note_when_day_closes_on_target(client, monkeypatch):
@@ -553,7 +557,7 @@ def test_unresolved_food_blocks_only_its_own_meal_not_others(client, monkeypatch
         "already_eaten": [],
     })
     monkeypatch.setattr(ai, "estimate_unknown_food", lambda name: None)
-    resp = client.post("/nootr/noo", json={"text": "café da manhã tomei leite, almoço comi Rei Alberto de sobremesa"})
+    resp = client.post("/nootr/noo", json={"text": "café da manhã tomei leite, almoço comi um Rei Alberto de sobremesa"})
     assert resp.status_code == 200
     body = resp.json()
     assert "Almoço" in body["reply"]
@@ -763,7 +767,7 @@ def test_big_addition_without_skip_asks_before_applying(client, monkeypatch, day
         "changes": [{"meal": "Jantar", "skipped": [], "added": [{"name": "pizza", "quantity": "4 fatias"}]}],
         "already_eaten": [],
     })
-    resp = client.post("/nootr/noo", json={"text": "vou comer pizza no jantar"})
+    resp = client.post("/nootr/noo", json={"text": "vou comer 4 fatias de pizza no jantar"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["day"] is None
@@ -781,7 +785,7 @@ def test_big_addition_applies_when_message_says_besides(client, monkeypatch, day
         "changes": [{"meal": "Jantar", "skipped": [], "added": [{"name": "pizza", "quantity": "4 fatias"}]}],
         "already_eaten": [],
     })
-    resp = client.post("/nootr/noo", json={"text": "vou comer pizza também no jantar, além do que já ia comer"})
+    resp = client.post("/nootr/noo", json={"text": "vou comer 4 fatias de pizza também no jantar, além do que já ia comer"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["day"] is not None
@@ -801,7 +805,7 @@ def test_big_addition_applies_when_message_says_instead(client, monkeypatch, day
         }],
         "already_eaten": [],
     })
-    resp = client.post("/nootr/noo", json={"text": "vou comer pizza no lugar do jantar"})
+    resp = client.post("/nootr/noo", json={"text": "vou comer 4 fatias de pizza no lugar do jantar"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["day"] is not None
@@ -835,7 +839,7 @@ def test_big_addition_with_explicit_skip_does_not_ask(client, monkeypatch, day_p
         }],
         "already_eaten": [],
     })
-    resp = client.post("/nootr/noo", json={"text": "troquei o jantar por pizza"})
+    resp = client.post("/nootr/noo", json={"text": "troquei o jantar por 4 fatias de pizza"})
     assert resp.status_code == 200
     body = resp.json()
     assert body["day"] is not None
@@ -980,7 +984,7 @@ def test_closing_covers_a_protein_gap_without_leaving_calories_or_fat_off(client
     day_topup._close_with_additions(result, _USER, day_plan["original_meals"])
     assert abs(result["remaining_protein_g"]) <= 2
     assert abs(result["remaining_calories"]) <= 10
-    assert abs(result["remaining_fat_g"]) <= 2
+    assert abs(result["remaining_fat_g"]) <= diet_engine.FAT_TOLERANCE_G
 
 
 def test_closing_does_nothing_inside_the_tolerance(client, day_plan):
@@ -1241,3 +1245,12 @@ def test_noo_offers_a_ceia_when_calories_are_still_missing_and_nothing_can_grow(
     })
     reply = client.post("/nootr/noo", json={"text": "pulei o arroz do jantar"}).json()["reply"]
     assert noo_route._CEIA_QUESTION in reply
+
+
+def test_reply_drops_promises_about_what_is_already_done():
+    from backend.app.routes.nootr.noo import _without_later_promises
+
+    reply = "Retirei o patinho do seu jantar. O restante do dia será ajustado automaticamente."
+    assert _without_later_promises(reply) == "Retirei o patinho do seu jantar."
+    assert _without_later_promises("Vou adicionar a taça de vinho.") == "Pronto, já ajustei o seu dia."
+    assert _without_later_promises("Troquei o arroz. Já ajustei o dia.") == "Troquei o arroz. Já ajustei o dia."

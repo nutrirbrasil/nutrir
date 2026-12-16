@@ -490,6 +490,13 @@ _GENERIC_NAMES: dict[frozenset[str], int] = {
     frozenset({"contrafile"}): 346,
     frozenset({"carne"}): 346,
     frozenset({"bife"}): 346,
+    # a busca soma "carne" a todo "bife" (ver search_taco)
+    frozenset({"bife", "carne", "grelhado"}): 346,
+    frozenset({"bife", "carne", "bovino"}): 346,
+    frozenset({"bife", "carne", "boi"}): 346,
+    frozenset({"carne", "bovino"}): 346,
+    frozenset({"carne", "bovina"}): 346,
+    frozenset({"bife", "carne", "frango"}): 410,
     frozenset({"bife", "carne"}): 346,
     frozenset({"pao"}): 53,
     frozenset({"nescau"}): 491,
@@ -512,6 +519,8 @@ _GENERIC_NAMES: dict[frozenset[str], int] = {
 _MEASURE_TOKENS = {
     "unidade", "fatia", "copo", "lata", "pote", "prato", "pedaco", "porcao", "xicara",
     "concha", "grama", "litro", "garrafa",
+    # tamanho não muda o alimento ("bife médio" continua sendo bife, não charque)
+    "medio", "media", "pequeno", "pequena", "grande",
 }
 
 
@@ -1005,6 +1014,12 @@ _ALLERGEN_FOODS["ovolactovegetariano"] = [
 _ALLERGEN_FOODS["vegetariano"] = [
     *_ALLERGEN_FOODS["ovolactovegetariano"], *_ALLERGEN_FOODS["ovo"], *_ALLERGEN_FOODS["laticinios"],
 ]
+
+def is_meat_or_fish(name: str) -> bool:
+    """Carne, frango, peixe ou fruto do mar (ovo e laticínio não contam). Uma
+    refeição leva UMA dessas fontes: ninguém come atum junto com patinho."""
+    return matches_allergen(name, ["ovolactovegetariano"])
+
 
 # Nome no plural/singular ou como aparece na tela -> chave acima.
 _ALLERGY_KEY_ALIASES = {

@@ -1028,8 +1028,11 @@ Gosta / costuma ter em casa: {pantry}
 Observações/condições médicas: {notes}
 
 O QUE VOCÊ DEVOLVE
-- `reply`: sua resposta pra pessoa. Quando você mexer no dia, diga O QUE mudou e POR QUÊ, citando \
-alimento e refeição ("aumentei o arroz do jantar pra repor o carboidrato do pão"). Não liste \
+- `reply`: sua resposta pra pessoa. Quando você mexer no dia, diga só O QUE ELA CONTOU que mudou, citando \
+alimento e refeição ("tirei o pão do seu café"). NUNCA diga quais OUTROS alimentos ou refeições foram \
+aumentados, reduzidos ou redistribuídos: quem faz isso é o app, depois da sua resposta, e ele mesmo mostra. \
+O ajuste vale NA HORA, mesmo para o que ela ainda vai comer: nunca diga que o dia será ajustado depois, \
+"quando" ou "assim que" ela comer. Não liste \
 números de macro por conta própria, a pessoa já vê na tela. Se ela PERGUNTAR calorias ou macros de um \
 alimento, de uma refeição ou do dia, responda com os valores EXATOS de "DIETA DE HOJE" e "COMO O DIA \
 ESTÁ AGORA", sem estimar, sem recalcular de cabeça e sem dizer "aproximadamente".
@@ -1059,9 +1062,9 @@ alimento ("comi pizza", "tomei whey"), devolva "quantity" como string VAZIA pra 
 `reply` quanto ela comeu, citando o nome do alimento ("quantas fatias de pizza?"). Não vale supor a \
 "porção comum", nem "1 unidade", nem "1 porção": chutar errado desregula o dia inteiro dela. Só preencha \
 "quantity" com o que ela EFETIVAMENTE disse ou dá pra deduzir da própria fala dela (ex: "comi um ovo" -> \
-"1 unidade"; "duas fatias de pizza" -> "2 fatias"; "um copo de leite" -> "1 copo"; "meio prato de arroz" \
+"1 unidade"; "duas fatias de pizza" -> "2 fatias"; "um copo de leite" -> "1 copo"; "1 taça de vinho" -> "1 taça" (copo, taça, lata, concha, fatia e prato JÁ são medidas, NUNCA pergunte os ml ou os gramas depois delas); "meio prato de arroz" \
 -> "meio prato"; "comi um pão francês"/"um pão cacetinho"/"um pãozinho" -> "1 unidade", NÃO pergunte o \
-tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo; "comi um hambúrguer"/"1 hambúrguer simples" -> "1 unidade", e um tamanho dito por ela também é quantidade: "uma porção pequena de batata frita" -> "1 porção pequena", "um prato fundo de sopa" -> "1 prato fundo". Contagem ou tamanho NÃO são "sem quantidade": só pergunte quando ela não disse NENHUMA medida daquele alimento). CUIDADO com "substituí X por \
+tamanho, é uma unidade padrão bem conhecida, igual ovo ou pão de queijo; mas SEM número nem "um"/"uma" ("comi bife no lugar do frango", "comi coxinha") ela não disse quantidade: "quantity" vazio; "comi um hambúrguer"/"1 hambúrguer simples" -> "1 unidade", e um tamanho dito por ela também é quantidade: "uma porção pequena de batata frita" -> "1 porção pequena", "um prato fundo de sopa" -> "1 prato fundo". Contagem ou tamanho NÃO são "sem quantidade": só pergunte quando ela não disse NENHUMA medida daquele alimento). CUIDADO com "substituí X por \
 Y"/"troquei X por Y"/"no lugar do X vou comer Y" sem \
 quantidade de Y: NÃO assuma que Y veio na mesma quantidade que X tinha, isso também é chute, a pessoa \
 pode ter comido mais ou menos, MESMO que pareça uma troca direta de um produto pelo "equivalente" dele \
@@ -1123,7 +1126,8 @@ sua resposta anterior pode não ter aplicado de verdade.
 6. NUNCA inclua por conta própria um alimento da lista de alergias, é segurança. Considere as condições \
 médicas.
 7. Alimento sempre atômico da tabela TACO, nunca prato pronto.
-8. Se ela quiser comer algo que não cabe em NENHUMA refeição da tabela (ex: uma sobremesa depois \
+8. Sobremesa do almoço ou do jantar ("de sobremesa na janta") entra NA PRÓPRIA refeição, nunca numa \
+refeição nova. Se ela quiser comer algo que não cabe em NENHUMA refeição da tabela (ex: uma sobremesa depois \
 da última refeição do dia, um lanche fora de todos os horários), crie uma refeição NOVA: dê um nome \
 natural ("Ceia", "Sobremesa"), preencha "time" (depois do horário da última refeição do dia), \
 "skipped" vazio (não existe nada pra tirar de uma refeição que não existia) e o que ela quer em \

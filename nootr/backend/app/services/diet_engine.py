@@ -37,6 +37,7 @@ refeição ajustável fique abaixo do próprio piso (~25% almoço/jantar, ~10% a
 demais, ver services/meal_planning.meal_floor_share), redistribuindo só entre
 as refeições ajustáveis com folga, sem nunca violar a meta do dia.
 """
+import math
 from datetime import datetime, time as dt_time
 from itertools import combinations
 from time import monotonic
@@ -1021,7 +1022,10 @@ def _rebalance(
 
 # Desvio máximo aceito no total do dia, pra cima e pra baixo, em proteína e em
 # gordura (gramas). Calorias têm a própria tolerância (`calorie_tolerance`).
+# A gordura tem folga maior: os 4 g que faltam (ou sobram) saem em calorias que
+# o carboidrato repõe, sem desregular a meta de calorias.
 MACRO_TOLERANCE_G = 2.0
+FAT_TOLERANCE_G = 4.0
 
 
 def _solve_box_least_squares(
@@ -1228,7 +1232,8 @@ def _concentrate(
         scaled = _scale_food(food, grams / food["grams"])
         low, high = limits_of(key)
         # medida caseira que arredonda pra fora do limite de porção não vale
-        if low - 0.5 <= scaled["grams"] <= high + 0.5:
+        slack = min(0.5, 0.03 * low)  # em porção pequena, 0,5 g já é muito
+        if low - slack <= scaled["grams"] <= high + 0.5:
             state[key[0]]["foods"][key[1]] = scaled
 
     def realize(keys, in_grams):
@@ -1241,6 +1246,11 @@ def _concentrate(
         rest = [k for k in keys if k not in counted]
         for key, grams in solve(state, rest).items():
             if in_grams:
+                # gramas inteiros SEM sair do limite (4,5 g arredondava pra 4 g,
+                # abaixo do piso de 30% da porção)
+                low, high = limits_of(key)
+                if math.ceil(low - 1e-9) <= math.floor(high + 1e-9):
+                    grams = min(max(grams, math.ceil(low - 1e-9)), math.floor(high + 1e-9))
                 state[key[0]]["foods"][key[1]] = _scale_precise(state[key[0]]["foods"][key[1]], grams)
             else:
                 household(state, key, grams)
@@ -1347,6 +1357,24 @@ _PARTIAL_BUDGET_S = 1.0
 _PARTIAL_MAX_ADDITIONS = 2
 
 
+def _with_additions(base: dict[str, dict], combo) -> tuple[dict[str, dict], dict] | None:
+    """Refeições de `base` com os acréscimos de `combo`, mais o limite de gramas
+    de cada um. Acréscimo com `replaces` entra NO LUGAR daquele alimento. None
+    se a combinação poria duas carnes ou peixes na mesma refeição."""
+    meats = [a["meal_id"] for a in combo if a.get("meat")]
+    if len(meats) != len(set(meats)):
+        return None
+    trial = {mid: {**m, "foods": list(m["foods"])} for mid, m in base.items()}
+    ranges = {}
+    for item in combo:
+        meal = trial[item["meal_id"]]
+        if item.get("replaces"):
+            meal["foods"] = [f for f in meal["foods"] if f["name"] != item["replaces"]]
+        meal["foods"].append(dict(item["food"]))
+        ranges[(item["meal_id"], item["food"]["name"])] = (item["food"]["grams"], item["max_g"])
+    return trial, ranges
+
+
 def _best_effort(start, full, baseline_by_id, fixed, tgt, scales, options, removable, left_of):
     """Quando o dia não fecha de jeito nenhum, a melhor aproximação: só
     quantidades, com até dois alimentos novos, ou tirando um alimento planejado
@@ -1369,11 +1397,9 @@ def _best_effort(start, full, baseline_by_id, fixed, tgt, scales, options, remov
                     break
                 if len({a["food"]["name"] for a in combo}) < count or (drop and drop[1] in {a["food"]["name"] for a in combo}):
                     continue
-                trial = {mid: {**m, "foods": list(m["foods"])} for mid, m in base.items()}
-                ranges = {}
-                for item in combo:
-                    trial[item["meal_id"]]["foods"].append(dict(item["food"]))
-                    ranges[(item["meal_id"], item["food"]["name"])] = (item["food"]["grams"], item["max_g"])
+                if (built := _with_additions(base, combo)) is None:
+                    continue
+                trial, ranges = built
                 state = _concentrate(
                     trial, start, baseline_by_id, tuple(fixed), tgt, scales,
                     ranges=ranges, use_all=True, floor_slack=_FLOOR_SLACK, partial=True,
@@ -1424,7 +1450,7 @@ def close_day(
         return False
     tgt = result["targets"]
     full = result["adjusted_meals"]
-    scales = (max(calorie_tolerance(tgt["calories"]), 1.0), MACRO_TOLERANCE_G, MACRO_TOLERANCE_G)
+    scales = (max(calorie_tolerance(tgt["calories"]), 1.0), MACRO_TOLERANCE_G, FAT_TOLERANCE_G)
 
     def left_of(meals):
         totals = {k: sum(f[k] for m in meals for f in m["foods"]) for k in ("calories", "protein_g", "fat_g")}
@@ -1459,6 +1485,7 @@ def close_day(
         máximo): se nem assim cabe na folga, não adianta combinar."""
         columns, bounds = [], []
         need = list(left_of(full))
+        traded = {(a["meal_id"], a["replaces"]) for a in options if a.get("replaces")}
 
         def column(food):
             return tuple(food[k] / food["grams"] for k in ("calories", "protein_g", "fat_g"))
@@ -1473,6 +1500,8 @@ def close_day(
                     low, high = 0.0, 0.0
                 else:
                     low, high = min(grams, original * _MIN_FACTOR), max(grams, original * _MAX_FACTOR)
+                if (mid, f["name"]) in traded:
+                    low = 0.0  # pode dar lugar a outra proteína
                 columns.append(column(f))
                 bounds.append((low - grams, high - grams))
         for item in options:
@@ -1499,12 +1528,9 @@ def close_day(
                 names = {a["food"]["name"] for a in combo}
                 if len(names) < count or (drop is not None and drop[1] in names):
                     continue
-                trial = {mid: {**m, "foods": list(m["foods"])} for mid, m in base.items()}
-                ranges = {}
-                for item in combo:
-                    food = item["food"]
-                    trial[item["meal_id"]]["foods"].append(dict(food))
-                    ranges[(item["meal_id"], food["name"])] = (food["grams"], item["max_g"])
+                if (built := _with_additions(base, combo)) is None:
+                    continue
+                trial, ranges = built
                 state = _concentrate(
                     trial, start, baseline_by_id, tuple(fixed), tgt, scales,
                     ranges=ranges, use_all=True, floor_slack=slack,
@@ -1566,6 +1592,12 @@ def close_day(
         ]
     if added:
         names = {m["id"]: m["name"] for m in full}
+        traded = [
+            {"meal": names[a["meal_id"]], "food": a["replaces"], "replaced_by": a["food"]["name"]}
+            for a in added if a.get("replaces")
+        ]
+        if traded:
+            result["removed_for_macros"] = [*(result.get("removed_for_macros") or []), *traded]
         result["topup_applied"] = [
             *(result.get("topup_applied") or []),
             *({"meal_name": names[a["meal_id"]], "additions": [a["food"]["name"]]} for a in added),
@@ -1619,7 +1651,7 @@ def tighten_macros(result: dict, original_meals: list[dict] | None = None, allow
         m["id"]: {f["name"] for f in m["foods"]} for m in (original_meals if original_meals is not None else full)
     }
     # piso de 1 só pra divisão segura (a tolerância pode vir zerada em teste)
-    scales = (max(calorie_tolerance(tgt["calories"]), 1.0), MACRO_TOLERANCE_G, MACRO_TOLERANCE_G)
+    scales = (max(calorie_tolerance(tgt["calories"]), 1.0), MACRO_TOLERANCE_G, FAT_TOLERANCE_G)
 
     def gaps(state: dict[str, dict]) -> tuple[float, float, float]:
         totals = [0.0, 0.0, 0.0]
@@ -1671,7 +1703,7 @@ def tighten_macros(result: dict, original_meals: list[dict] | None = None, allow
                 # fura o teto ou o piso do dia, usa o valor exato em gramas
                 original = baseline_by_id.get(mid, {}).get(food["name"]) or food["grams"]
                 low_g, high_g = original * _MIN_FACTOR, max(food["grams"], original * _MAX_FACTOR)
-                if not (min(food["grams"], low_g) - 0.5 <= scaled["grams"] <= high_g + 0.5):
+                if not (min(food["grams"], low_g) - min(0.5, 0.03 * low_g) <= scaled["grams"] <= high_g + 0.5):
                     scaled = _scale_precise(food, min(max(food["grams"] + delta, low_g), high_g))
                 if scaled["grams"] != food["grams"]:
                     state[mid]["foods"][i] = scaled
@@ -2054,7 +2086,7 @@ def _apply_deviation(
 
 def apply_changes(
     diet: dict, changes: list[dict], already_eaten_ids: list[str] | None = None,
-    targets: dict | None = None,
+    targets: dict | None = None, still_to_eat_ids: set[str] | None = None,
 ) -> dict:
     """
     Aplica VÁRIAS mudanças, em refeições diferentes, numa conta só.
@@ -2069,6 +2101,11 @@ def apply_changes(
     Refeições ajustáveis = todas as que não foram mencionadas em `changes` e
     que a pessoa ainda não comeu (`already_eaten_ids`), já que só essas ainda
     dá pra mexer.
+
+    `still_to_eat_ids`: refeições mexidas que a pessoa ainda VAI comer. Só
+    valem quando não sobra nenhuma outra para compensar ("estou sem carne
+    para a janta" com o resto do dia comido): aí o restante do prato se
+    ajusta. O que ela declarou continua intocável.
     """
     tgt = _targets(diet, targets)
     # Refeição que só voltou ao planejado não conta como mexida: a porção dela
@@ -2103,7 +2140,8 @@ def apply_changes(
         base = change.get("base_foods") if change.get("restore") else meal["foods"]
         kept = [f for f in base if f["name"] not in skipped_set]
         removed = [f for f in base if f["name"] in skipped_set]
-        merged = merge_foods(kept + _declared(new_foods))
+        # substituto escolhido pelo app (alimento em falta): não é declarado
+        merged = merge_foods(kept + _declared(new_foods) + (change.get("stand_ins") or []))
         total_delta += sum(f["calories"] for f in merged) - sum(f["calories"] for f in meal["foods"])
         if change.get("restore") and not removed and not new_foods:
             labels.append(f"{meal['name']} de volta ao planejado")
@@ -2123,6 +2161,8 @@ def apply_changes(
         m["id"] for m in diet["meals"]
         if m["id"] not in touched_ids and m["id"] not in already_eaten
     }
+    if not adjustable_ids:
+        adjustable_ids = touched_ids & set(still_to_eat_ids or set()) - already_eaten
     # Se depois de desfazer não sobrou nenhum desvio, o dia volta exatamente
     # ao planejado: não há o que compensar.
     if originals and not any(m.get("edited") or any(f.get("declared") for f in m["foods"]) for m in meals):
