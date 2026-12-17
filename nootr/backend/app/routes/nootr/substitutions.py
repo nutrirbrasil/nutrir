@@ -5,7 +5,9 @@ from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, Field
 
 from backend.app.auth import CurrentUser, CurrentUserDep
-from backend.app.services import ai, day_topup, diet_engine, energy, food_matcher, limits, repository
+from backend.app.services import (
+    ai, day_topup, diet_engine, energy, food_matcher, limits, meal_planning, repository,
+)
 from backend.app.services.locks import one_at_a_time
 from backend.app.services.nutrition import resolve_food
 
@@ -94,6 +96,7 @@ def _targets_from_profile(user: CurrentUser, day_plan: dict) -> dict:
 def missing_food_options(
     food_name: str = Query(min_length=1, max_length=120),
     anchor_kcal: float | None = None,
+    meal_name: str = Query(default="", max_length=60),
     user: CurrentUser = CurrentUserDep,
 ):
     """
@@ -118,7 +121,7 @@ def missing_food_options(
         food_name, anchor_kcal=anchor_kcal, preferred=preferred_ids, tie_resolver=tie_resolver,
         exact_anchor=True,
     )
-    profile = food_matcher.macro_profile(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
+    profile = food_matcher.missing_role(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
 
     # Sem barreira de alergia aqui de propósito: a despensa é a própria
     # pessoa dizendo "eu tenho/consumo isso", mesmo que bata com uma alergia
@@ -139,17 +142,19 @@ def missing_food_options(
             (missing.taco_id is not None and m.taco_id == missing.taco_id)
             or food_matcher.normalize(m.name) == food_matcher.normalize(missing.name)
         )
-        if same_food:
+        if same_food or not food_matcher.fits_as_replacement(food_name, m.name):
             continue
-        m_profile = food_matcher.macro_profile(m.calories, m.protein_g, m.carbs_g, m.fat_g)
-        if profile == "balanced" or m_profile == profile:
+        # leite é o único caso em que o papel não decide: desnatado repõe integral
+        if food_matcher.normalize(food_name).startswith("leite ") or food_matcher.fills_same_role(
+            profile, m.calories, m.protein_g, m.carbs_g, m.fat_g,
+        ):
             matches.append(_match_to_dict(m))
 
     whey = _whey_yogurt_option(prefs, profile, missing.calories or anchor_kcal)
     if whey and all(m["taco_id"] != whey["taco_id"] for m in matches):
         matches.append(whey)
 
-    return {"missing_food": missing.name, "profile": profile, "pantry_matches": matches}
+    return {"missing_food": missing.name, "profile": profile, "pantry_matches": _fit_meal(matches, meal_name)}
 
 
 class AlternativesRequest(BaseModel):
@@ -162,6 +167,7 @@ class AlternativesRequest(BaseModel):
     anchor_kcal: float | None = None
     # True no segundo toque ("Buscar novos alimentos"): pede opções diferentes.
     more: bool = False
+    meal_name: str = Field(default="", max_length=60)
 
 
 @router.post("/alternatives")
@@ -182,7 +188,10 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
         role = _missing_role(body)
         found = [m for s in mine for m in s["results"] if _same_role(role, m, body.missing_food_name)]
         if mine and (not body.more or len(mine) >= limits.AI_SEARCHES_PER_FOOD):
-            return {"suggestions": found, "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine), 0)}
+            return {
+                "suggestions": _fit_meal(found, body.meal_name),
+                "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine), 0),
+            }
         # Só a busca nova gasta um uso do limite diário, rever o que já veio não.
         day_plan = repository.get_or_create_day_plan(user)
         if day_plan is None:
@@ -193,7 +202,7 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
         repository.insert_ai_search(user, today, key, new)
         repository.record_ai_use(user, day_plan["id"], used + 1)
         return {
-            "suggestions": found + new,
+            "suggestions": _fit_meal(found + new, body.meal_name),
             "searches_left": max(limits.AI_SEARCHES_PER_FOOD - len(mine) - 1, 0),
         }
 
@@ -201,7 +210,7 @@ def suggest_alternatives(body: AlternativesRequest, user: CurrentUser = CurrentU
 def _missing_role(body: AlternativesRequest) -> str:
     """Macro que o alimento em falta cumpre na refeição."""
     missing = food_matcher.find_food(body.missing_food_name, anchor_kcal=body.anchor_kcal, exact_anchor=True)
-    return food_matcher.macro_profile(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
+    return food_matcher.missing_role(missing.calories, missing.protein_g, missing.carbs_g, missing.fat_g)
 
 
 # Porção maior que isso não é uma sugestão de troca plausível (468 g de iogurte
@@ -224,11 +233,23 @@ def _same_role(role: str, match: dict, wanted: str = "") -> bool:
     # uma quinoa que a base não conhece não pode entrar com macros inventados.
     if not match.get("grams") or match.get("match_confidence") == "baixa":
         return False
-    if match["grams"] > _MAX_SUGGESTED_GRAMS:
+    if match["grams"] > _MAX_SUGGESTED_GRAMS or not food_matcher.fits_as_replacement(wanted, match["name"]):
         return False
+    if asked.startswith("leite "):
+        return True
     return food_matcher.fills_same_role(
         role, match["calories"], match["protein_g"], match["carbs_g"], match["fat_g"],
     )
+
+
+def _fit_meal(items: list[dict], meal_name: str) -> list[dict]:
+    """Iogurte com whey é opção de lanche (café da manhã, lanche, ceia), nunca
+    de almoço ou jantar. O filtro é só na resposta: a busca guardada continua
+    inteira e vale para um lanche com o mesmo alimento em falta."""
+    if meal_planning.meal_role(meal_name) == "other":
+        return items
+    blocked = food_matcher.normalize(_WHEY_YOGURT)
+    return [m for m in items if food_matcher.normalize(m["name"]) != blocked]
 
 
 def _whey_yogurt_option(prefs: dict, role: str, anchor_kcal: float | None) -> dict | None:
@@ -256,7 +277,8 @@ def _search_alternatives(
     try:
         names = ai.suggest_substitutes(
             body.missing_food_name, prefs, exclude=[m["name"] for m in found],
-            role=food_matcher.role_label(role),
+            role="" if food_matcher.normalize(body.missing_food_name).startswith("leite ")
+            else food_matcher.role_label(role),
         )
     except ai.AIError as exc:
         raise HTTPException(
@@ -304,9 +326,13 @@ def _search_alternatives(
         identity = match.get("taco_id") or food_matcher.normalize(match["name"])
         # A mesma garantia vale pra função: proteína só se repõe com proteína,
         # mesmo que a IA se distraia.
-        if identity not in seen and _same_role(role, match, body.missing_food_name):
+        itself = food_matcher.normalize(match["name"]) == food_matcher.normalize(body.missing_food_name)
+        if identity not in seen and not itself and _same_role(role, match, body.missing_food_name):
             seen.add(identity)
             fresh.append(match)
+    # no lugar de ovo ou iogurte, carne fica por último (é café ou lanche)
+    if not food_matcher.is_meat_or_fish(body.missing_food_name):
+        fresh.sort(key=lambda m: food_matcher.is_meat_or_fish(m["name"]))
     whey = _whey_yogurt_option(prefs, role, body.anchor_kcal)
     if whey and (whey.get("taco_id") or whey["name"]) not in seen and _same_role(role, whey, body.missing_food_name):
         fresh.insert(0, whey)
@@ -334,6 +360,26 @@ def _macro_gap(missing_food: dict | None, substitute_foods: list[dict]) -> str |
     if not gaps:
         return None
     return max(gaps, key=lambda g: g[1])[0]
+
+
+def _app_changes(changes: list[dict], day_plan: dict, body: SubstitutionRequest, foods: list[dict]) -> list[dict]:
+    """Só o que o app mexeu: o que a pessoa deixou de comer ou comeu a mais é a
+    causa, e não pode aparecer na explicação como mudança nossa."""
+    meal_name = next((m["name"] for m in day_plan["meals"] if m["id"] == body.meal_id), None)
+    hers_out = {*body.skipped_food_names, body.missing_food_name}
+    hers_in = {f["name"] for f in foods}
+    kept = []
+    for meal in changes:
+        if meal["meal"] == meal_name:
+            items = [
+                c for c in meal["changes"]
+                if not (c["kind"] == "removed" and c["name"] in hers_out)
+                and not (c["kind"] != "removed" and c["name"] in hers_in)
+            ]
+            meal = {**meal, "changes": items}
+        if meal["changes"]:
+            kept.append(meal)
+    return kept
 
 
 @router.post("")
@@ -366,6 +412,7 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
         result = diet_engine.log_will_eat_different(
             day_plan, body.skipped_food_names, foods, body.meal_id, body.already_eaten_meal_ids, targets,
         )
+        result["will_eat"] = True  # ainda não comeu: vale a exceção do ovo
         day_topup.try_day_topup(result, user, day_plan.get("original_meals"))
     elif body.action == "missing_food":
         if not body.meal_id or not body.missing_food_name:
@@ -476,10 +523,11 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
     )
     result["ai_explanation"] = ai.explain_change({
         "acao": ACTION_LABELS.get(body.action, body.action),
+        "refeicao_da_pessoa": next((m["name"] for m in day_plan["meals"] if m["id"] == body.meal_id), None),
         **what,
         # O que o motor de fato mexeu (ver diet_engine.diff_meals), é sobre
         # isso que a explicação fala; sem isso ela só descreveria os totais.
-        "alteracoes": result.get("changes") or [],
+        "alteracoes": _app_changes(result.get("changes") or [], day_plan, body, foods),
         "antes": result["macros_before"],
         "depois": result["macros_after"],
         "metas": result["targets"],

@@ -245,7 +245,7 @@ function SubstituirForm({ token, meals, onAiUse }: PanelProps) {
     // porção pra ancorar e chutava um padrão genérico bem maior.
     const missingFoodKcal = selectedMeal?.foods.find((f) => f.name === missingFoodName)?.calories;
     nootrApi
-      .missingFoodOptions(token, missingFoodName, missingFoodKcal)
+      .missingFoodOptions(token, missingFoodName, missingFoodKcal, selectedMeal?.name)
       .then((data) => active && setPantryMatches(data.pantry_matches))
       .catch((err) => {
         // Sem isso a lista só ficava vazia e a pessoa não sabia se era falha
@@ -278,7 +278,7 @@ function SubstituirForm({ token, meals, onAiUse }: PanelProps) {
     try {
       const missingFoodKcal = selectedMeal?.foods.find((f) => f.name === missingFoodName)?.calories;
       const data = await nootrApi.suggestAlternatives(
-        token, missingFoodName, missingFoodKcal, searchesLeft !== null
+        token, missingFoodName, missingFoodKcal, searchesLeft !== null, selectedMeal?.name
       );
       if (notInPantry(data.suggestions).length <= aiOptions.length) {
         setSearchNote("Não encontrei opções diferentes para este alimento.");
