@@ -14,7 +14,7 @@ Monorepo with three independent Next.js sites, all deployed to a single Hetzner 
 |---|---|---|---|---|
 | **Nutrir** (marmitaria, orders, payments, customer accounts) | `nutrir/` | 3000 (dev) / 3001 (prod) | Live, `nutrirpicarras.com.br` | [nutrir/CLAUDE.md](nutrir/CLAUDE.md) |
 | **Pauli** (nutritionist marketing site + blog) | `pauli/` | 3002 | Live, `pauli.nutrirpicarras.com.br` | [pauli/CLAUDE.md](pauli/CLAUDE.md) |
-| **Nootr** (food-substitution app) | `nootr/` | 3001 | In development, not deployed | [nootr/CLAUDE.md](nootr/CLAUDE.md) |
+| **Nootr** (food-substitution app) | `nootr/` | 3001 | Live, `nootr.com.br` (app em `app.nootr.com.br`, API em `api.nootr.com.br`) | [nootr/CLAUDE.md](nootr/CLAUDE.md) |
 
 **Each project has its own `CLAUDE.md` with the real detail, read that one when working inside `nutrir/`, `pauli/`, or `nootr/`.** This root file only covers what's shared across all of them. If you're operating a session scoped to one project subfolder, you generally don't need the other two projects' files.
 
@@ -22,7 +22,7 @@ The three Next.js apps are fully independent, no shared code, no shared `node_mo
 
 ## VPS / deployment (shared across projects)
 
-Deployed to a single Hetzner VPS (Ubuntu 24.04) at `/home/zeedo/nutricao/`, managed by pm2 via the root `ecosystem.config.js` (`nutrir-web`, `pauli-web`, Nootr has no pm2 entry, not deployed). Both Next.js processes are bound to `127.0.0.1` only (via `-H 127.0.0.1`); nginx terminates TLS and reverse-proxies from there. **Do not remove the `-H 127.0.0.1` binding**, without it the apps listen on all interfaces and bypass Cloudflare/nginx entirely.
+Deployed to a single Hetzner VPS (Ubuntu 24.04) at `/home/zeedo/nutricao/`, managed by pm2 via the root `ecosystem.config.js` (`nutrir-web`, `pauli-web`, `nootr-web` e a API `nootr-api`). All processes are bound to `127.0.0.1` only (via `-H 127.0.0.1`); nginx terminates TLS and reverse-proxies from there. **Do not remove the `-H 127.0.0.1` binding**, without it the apps listen on all interfaces and bypass Cloudflare/nginx entirely.
 
 **The same VPS and the same `zeedo` Linux user also run an unrelated project** (a trading/crypto automation stack, pm2 processes `zeedo-backend`/`zeedo-frontend`/`zeedo-manager`, nginx site `zeedo`, port 3000). Any VPS-level change (nginx, pm2, firewall, the `zeedo` user itself) risks that live project too, treat VPS infrastructure changes as higher blast radius than app-level code changes, and don't assume `zeedo-*` pm2 processes or the `zeedo` nginx config belong to this repo.
 

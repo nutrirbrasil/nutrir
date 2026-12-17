@@ -830,6 +830,30 @@ def macro_profile(calories: float, protein_g: float, carbs_g: float, fat_g: floa
     return macro if share >= _PROFILE_DOMINANCE else "balanced"
 
 
+def missing_role(calories: float, protein_g: float, carbs_g: float, fat_g: float) -> str:
+    """Papel de um alimento em falta. Quem serve de fonte de proteína repõe
+    como proteína, mesmo tendo mais calorias de gordura (ovo, queijo, iogurte):
+    pelo macro dominante, ovo em falta trazia abacate como sugestão."""
+    if protein_g >= 5 and fills_same_role("protein", calories, protein_g, carbs_g, fat_g):
+        return "protein"
+    return macro_profile(calories, protein_g, carbs_g, fat_g)
+
+
+# Gordura de cozinha com nome de leite: não repõe leite nem lanche.
+_NOT_DRINKS = ("leite de coco", "creme de leite", "leite condensado", "chantilly")
+
+
+def fits_as_replacement(wanted: str, candidate: str) -> bool:
+    """Barreiras de bom senso entre o que falta e o que se sugere no lugar.
+    Leite se repõe com leite ou iogurte."""
+    asked, name = normalize(wanted), normalize(candidate)
+    if any(n in name and n not in asked for n in _NOT_DRINKS):
+        return False
+    if asked.split()[:1] == ["leite"] and not any(n in asked for n in _NOT_DRINKS):
+        return name.startswith(("leite", "iogurte", "bebida"))
+    return True
+
+
 _ROLE_LABELS = {"protein": "proteína", "carb": "carboidrato", "fat": "gordura"}
 
 

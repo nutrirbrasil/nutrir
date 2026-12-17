@@ -217,3 +217,16 @@ def test_added_cottage_never_passes_fifty_grams():
     day_topup._cap_added_cottage(result, [{"id": "m1", "name": "Lanche", "foods": []}])
     capped = result["adjusted_meals"][0]["foods"][0]
     assert (capped["grams"], capped["calories"]) == (50, 50)
+
+
+@pytest.mark.parametrize("wanted,candidate,expected", [
+    ("Leite integral", "Leite de coco", False), ("Leite integral", "Leite desnatado", True),
+    ("Leite integral", "Abacate", False), ("Ovo de galinha", "Queijo cottage", True),
+])
+def test_replacement_common_sense(wanted, candidate, expected):
+    assert food_matcher.fits_as_replacement(wanted, candidate) is expected
+
+
+def test_egg_and_yogurt_are_replaced_as_protein():
+    assert food_matcher.missing_role(219, 20, 1, 14) == "protein"
+    assert food_matcher.missing_role(176, 7.5, 6, 15) == "fat"

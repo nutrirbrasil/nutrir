@@ -237,18 +237,19 @@ export const nootrApi = {
   // anchorKcal: calorias reais do alimento que falta NA refeição (a pessoa
   // escolhe de um select que já mostra a quantidade exata), pra ancorar a
   // porção certa em vez do padrão genérico de 150g do food_matcher.
-  missingFoodOptions: (token: string, foodName: string, anchorKcal?: number) =>
+  missingFoodOptions: (token: string, foodName: string, anchorKcal?: number, mealName = "") =>
     api<{ missing_food: string; profile: string; pantry_matches: PantryMatch[] }>(
       `/nootr/substitutions/missing-food-options?food_name=${encodeURIComponent(foodName)}` +
-        (anchorKcal ? `&anchor_kcal=${anchorKcal}` : ""),
+        (anchorKcal ? `&anchor_kcal=${anchorKcal}` : "") +
+        (mealName ? `&meal_name=${encodeURIComponent(mealName)}` : ""),
       token
     ),
   // "Outras opções": a IA sugere o que pode substituir o item em falta. `more`
   // pede opções diferentes (são no máximo 2 buscas por alimento por dia).
-  suggestAlternatives: (token: string, missingFoodName: string, anchorKcal?: number, more = false) =>
+  suggestAlternatives: (token: string, missingFoodName: string, anchorKcal?: number, more = false, mealName = "") =>
     api<{ suggestions: PantryMatch[]; searches_left: number }>("/nootr/substitutions/alternatives", token, {
       method: "POST",
-      body: JSON.stringify({ missing_food_name: missingFoodName, anchor_kcal: anchorKcal, more }),
+      body: JSON.stringify({ missing_food_name: missingFoodName, anchor_kcal: anchorKcal, more, meal_name: mealName }),
     }),
 
   // autocomplete da TACO (nomes de exibição)

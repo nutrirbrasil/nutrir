@@ -1779,6 +1779,37 @@ def test_missing_protein_offers_whey_yogurt_only_with_yogurt_or_whey_at_home(cli
     assert "iogurte com whey" not in names
 
 
+def test_whey_yogurt_is_only_offered_at_snacks(client, monkeypatch):
+    from backend.app.services import ai
+
+    monkeypatch.setattr(repository, "get_preferences", lambda user: {
+        "pantry": ["Whey protein"], "allergies": [], "dislikes": [], "likes": [], "notes": "",
+    })
+    monkeypatch.setattr(ai, "suggest_substitutes", lambda missing, prefs, **kw: ["ovo cozido"])
+
+    def options(meal):
+        resp = client.get(
+            "/nootr/substitutions/missing-food-options",
+            params={"food_name": "peito de frango grelhado", "meal_name": meal},
+        )
+        return [m["name"].lower() for m in resp.json()["pantry_matches"]]
+
+    def alternatives(meal):
+        resp = client.post(
+            "/nootr/substitutions/alternatives",
+            json={"missing_food_name": "peito de frango grelhado", "meal_name": meal},
+        )
+        return [m["name"].lower() for m in resp.json()["suggestions"]]
+
+    for meal in ("Almoço", "Jantar"):
+        assert "iogurte com whey" not in options(meal)
+        assert "iogurte com whey" not in alternatives(meal)
+    # a mesma busca guardada volta com o iogurte com whey num lanche
+    for meal in ("Café da manhã", "Lanche da tarde", "Ceia"):
+        assert "iogurte com whey" in options(meal)
+        assert "iogurte com whey" in alternatives(meal)
+
+
 def test_alternatives_drop_absurdly_large_portions(client, monkeypatch):
     from backend.app.services import ai
     monkeypatch.setattr(repository, "get_preferences", lambda user: None)
@@ -1802,3 +1833,14 @@ def test_alternatives_never_offer_plain_oil_for_a_real_food(client, monkeypatch)
     assert resp.status_code == 200
     names = [item["name"].lower() for item in resp.json()["suggestions"]]
     assert names and not any("azeite" in n for n in names)
+
+
+def test_alternatives_never_offer_the_missing_food_and_leave_meat_last(client, monkeypatch):
+    from backend.app.services import ai
+
+    monkeypatch.setattr(repository, "get_preferences", lambda user: None)
+    monkeypatch.setattr(ai, "suggest_substitutes", lambda missing, prefs, **kw: ["peito de frango", "iogurte natural", "queijo cottage"])
+    resp = client.post("/nootr/substitutions/alternatives", json={"missing_food_name": "Iogurte natural", "anchor_kcal": 130})
+    names = [m["name"] for m in resp.json()["suggestions"]]
+    assert "Iogurte natural" not in names
+    assert names[0] == "Queijo cottage" and "frango" in names[-1].lower()
