@@ -87,7 +87,7 @@ function Texture() {
   return (
     <div
       aria-hidden
-      className="pointer-events-none absolute inset-0 flex justify-between gap-6 overflow-hidden px-4 opacity-[0.09]"
+      className="pointer-events-none absolute inset-0 flex justify-between gap-6 overflow-hidden px-4 opacity-[0.2]"
       style={{
         WebkitMaskImage: "radial-gradient(ellipse 70% 60% at 50% 45%, transparent 28%, #000 90%)",
         maskImage: "radial-gradient(ellipse 70% 60% at 50% 45%, transparent 28%, #000 90%)",
