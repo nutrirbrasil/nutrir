@@ -42,7 +42,7 @@ _MAX_AUDIO_BYTES = 4 * 1024 * 1024
 # _run_turn). Pedido explícito: "comi pizza no jantar" é ambíguo entre "a
 # pizza substituiu o jantar" e "comi a pizza além do jantar inteiro", e só a
 # segunda leitura é uma pura adição.
-_AMBIGUOUS_ADDITION_RATIO = 0.7
+_AMBIGUOUS_ADDITION_RATIO = 0.5
 _MIN_MEAL_KCAL_TO_ASK = 60.0
 
 # Frases que já desambiguam sozinhas, sem precisar perguntar (ver
@@ -265,7 +265,7 @@ def _resolve_added(
 # Promessa de fazer depois o que o app já fez (texto sem acento).
 _PROMISES_LATER = re.compile(
     r"\b(sera|serao|vai|vou|vamos|irei)\b[^.!?]*?\b(ajust|reajust|redistribu|recalcul|adicion|registr|inclu|"
-    r"troc|retir)\w*|\b(assim que|quando) voce comer\b"
+    r"troc|retir|tir)\w*|\b(assim que|quando) voce comer\b"
 )
 
 
@@ -273,7 +273,13 @@ def _without_later_promises(reply: str) -> str:
     """A resposta da IA sai antes do motor e às vezes diz "o resto do dia será
     ajustado": quando a tela já mudou, essas frases saem."""
     sentences = re.split(r"(?<=[.!?])\s+", reply.strip())
-    kept = [s for s in sentences if not _PROMISES_LATER.search(food_matcher.normalize(s))]
+    # Se o motor já aplicou, "quanto/qual a quantidade?" não faz mais sentido:
+    # com quantidade pendente nada teria sido aplicado.
+    kept = [
+        s for s in sentences
+        if not _PROMISES_LATER.search(food_matcher.normalize(s))
+        and not (s.rstrip().endswith("?") and "quant" in food_matcher.normalize(s))
+    ]
     return " ".join(kept) or "Pronto, já ajustei o seu dia."
 
 
