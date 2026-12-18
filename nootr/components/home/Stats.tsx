@@ -3,6 +3,7 @@
 import { FullBleed } from "./FullBleed";
 import { CountUp } from "./CountUp";
 import { useInView } from "./useInView";
+import { NumbersTexture } from "./NumbersTexture";
 
 /* Os números dos blocos pequenos são fatos do produto (base TACO, tolerância do
    motor, modos de registro). O gráfico é um exemplo ilustrativo, e diz isso. */
@@ -78,8 +79,12 @@ function JourneyIcon({ index }: { index: number }) {
 function Journey() {
   const [ref, seen] = useInView<HTMLDivElement>(0.35);
   const step = 450; // ms entre um passo e o próximo
+  // o véu desfocado (before:) apaga de leve os números do fundo atrás deste bloco
   return (
-    <div ref={ref} className="mt-16 sm:mt-20">
+    <div
+      ref={ref}
+      className="relative isolate mt-16 before:absolute before:-inset-x-6 before:-inset-y-8 before:-z-10 before:rounded-[3rem] before:bg-nootr-coal/95 before:blur-xl before:content-[''] sm:mt-20"
+    >
       <h3 className="text-center font-display text-2xl leading-tight text-nootr-white sm:text-3xl">
         O Nootr é único e <span className="italic text-nootr-orangeSoft">individualizado</span>
       </h3>
@@ -223,9 +228,10 @@ function Tile({ tile, i }: { tile: (typeof TILES)[number]; i: number }) {
 
 export function Stats() {
   return (
-    <FullBleed className="bg-nootr-coal">
+    <FullBleed className="overflow-clip bg-nootr-coal">
+      <NumbersTexture rows={72} mask="radial-gradient(ellipse 560px 250px at max(min(50%, 356px), calc(50% - 156px)) 210px, transparent 55%, #000 100%)" />
       <div className="h-px w-full bg-gradient-to-r from-transparent via-nootr-orange to-transparent" />
-      <div className="mx-auto max-w-5xl px-5 py-20 sm:py-28">
+      <div className="relative mx-auto max-w-5xl px-5 py-20 sm:py-28">
         <p className="num text-[10px] uppercase tracking-caps text-nootr-orangeSoft">Como funcionam os cálculos?</p>
         <h2 className="mt-3 max-w-2xl text-balance font-display text-3xl leading-[1.1] text-nootr-white sm:text-4xl">
           Contas exatas, zero palpites de <span className="text-nootr-orange">IA</span>.

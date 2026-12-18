@@ -105,6 +105,7 @@ const MOCK_W = 520;
 const MOCK_H = 560;
 
 function ScaledMocks({ active, ready, phone = false }: { active: number; ready: boolean; phone?: boolean }) {
+  // No celular cada passo tem a própria moldura, então só monta a tela dele.
   const ref = useRef<HTMLDivElement>(null);
   const [box, setBox] = useState({ scale: 0.7, height: MOCK_H * 0.7, width: MOCK_W });
 
@@ -134,7 +135,7 @@ function ScaledMocks({ active, ready, phone = false }: { active: number; ready: 
 
   return (
     <div ref={ref} className="relative w-full overflow-hidden rounded-2xl" style={{ height: box.height }}>
-      {STEPS.map((s, i) => (
+      {STEPS.map((s, i) => phone && active !== i ? null : (
         <div
           key={s.tab}
           aria-hidden={active !== i}
@@ -150,14 +151,38 @@ function ScaledMocks({ active, ready, phone = false }: { active: number; ready: 
   );
 }
 
+/** Um passo no celular: a tela anima quando aparece. */
+function PhoneStep({ index }: { index: number }) {
+  const [ref, seen] = useInView<HTMLDivElement>(0.35);
+  const s = STEPS[index];
+  return (
+    <div ref={ref}>
+      <ScaledMocks active={index} ready={seen} phone />
+      <div className="mt-5 flex items-center gap-3 text-nootr-orangeDeep">
+        <StepIcon index={index} />
+        <p className="num text-[10px] uppercase tracking-caps text-nootr-orangeDeep">
+          {String(index + 1).padStart(2, "0")} / {s.kicker}
+        </p>
+      </div>
+      <h3 className="mt-2 font-display text-xl leading-tight">{s.title}</h3>
+      <p className="mt-2 text-sm leading-relaxed text-nootr-inkMuted">{s.text}</p>
+      <div className="mt-3">
+        <CtaLink className="group inline-flex items-center gap-2 border-b border-nootr-orangeDeep/40 pb-1 text-sm font-semibold text-nootr-orangeDeep">
+          {s.link}
+          <span aria-hidden>→</span>
+        </CtaLink>
+      </div>
+    </div>
+  );
+}
+
 export function Showcase() {
   const [active, setActive] = useState(0);
   const blocks = useRef<(HTMLDivElement | null)[]>([]);
   // As telas só começam a se animar quando a seção aparece (senão tocariam fora da tela).
   const [viewRef, seen] = useInView<HTMLDivElement>(0.12);
 
-  // Cada passo é um bloco de rolagem (no celular, um espaço vazio: o texto e a
-  // imagem moram no painel fixo). O passo ativo é o último bloco cujo topo já
+  // Desktop: cada passo é um bloco de rolagem ao lado da imagem fixa. O passo ativo é o último bloco cujo topo já
   // passou do meio da tela. Calculado pela posição, não por eventos de entrada
   // e saída, porque dois blocos encostados cruzam a mesma faixa ao mesmo tempo
   // e o estado ficava preso no passo errado ao rolar de volta pra cima.
@@ -212,50 +237,12 @@ export function Showcase() {
         <div ref={viewRef} className="mt-12 grid gap-12 md:grid-cols-[1fr_1.05fr] md:gap-10 lg:gap-16">
           {/* Passos */}
           <div>
-            {/* Celular, como no Dalea: UM painel fixo com abas, imagem e texto, que
-                trocam juntos conforme a rolagem (a rolagem só avança pelos blocos
-                vazios logo abaixo). */}
-            <div className="sticky top-[65px] z-20 -mx-5 bg-nootr-white px-5 pb-4 pt-3 md:hidden">
-              <div className="mb-3 grid grid-cols-5 gap-1.5 rounded-xl bg-nootr-black/[0.06] p-1.5">
-                {STEPS.map((s, i) => (
-                  <button
-                    key={s.tab}
-                    type="button"
-                    aria-label={s.tab}
-                    aria-pressed={active === i}
-                    onClick={() => goTo(i)}
-                    className={`flex h-11 items-center justify-center rounded-lg transition-colors duration-300 ${
-                      active === i ? "bg-nootr-black text-nootr-white" : "text-nootr-inkMuted"
-                    }`}
-                  >
-                    <StepIcon index={i} size={22} />
-                  </button>
-                ))}
-              </div>
-              <ScaledMocks active={active} ready={seen} phone />
-              <div className="mt-4 grid">
-                {STEPS.map((s, i) => (
-                  <div
-                    key={s.tab}
-                    aria-hidden={active !== i}
-                    className={`transition-opacity duration-500 [grid-area:1/1] ${
-                      active === i ? "opacity-100" : "pointer-events-none opacity-0"
-                    }`}
-                  >
-                    <p className="num text-[10px] uppercase tracking-caps text-nootr-orangeDeep">
-                      {String(i + 1).padStart(2, "0")} / {s.kicker}
-                    </p>
-                    <h3 className="mt-2 font-display text-xl leading-tight">{s.title}</h3>
-                    <p className="mt-2 text-sm leading-relaxed text-nootr-inkMuted">{s.text}</p>
-                    <div className="mt-3">
-                      <CtaLink className="group inline-flex items-center gap-2 border-b border-nootr-orangeDeep/40 pb-1 text-sm font-semibold text-nootr-orangeDeep">
-                        {s.link}
-                        <span aria-hidden>→</span>
-                      </CtaLink>
-                    </div>
-                  </div>
-                ))}
-              </div>
+            {/* Celular: os passos um embaixo do outro, com rolagem livre (sem
+                painel preso, que fazia uma rolada com o dedo pular passos). */}
+            <div className="space-y-14 md:hidden">
+              {STEPS.map((s, i) => (
+                <PhoneStep key={s.tab} index={i} />
+              ))}
             </div>
             {STEPS.map((s, i) => (
               <div
@@ -264,10 +251,10 @@ export function Showcase() {
                 ref={(el) => {
                   blocks.current[i] = el;
                 }}
-                className="h-[40vh] md:flex md:h-auto md:min-h-[72vh] md:flex-col md:justify-center md:py-10"
+                className="hidden md:flex md:min-h-[72vh] md:flex-col md:justify-center md:py-10"
               >
                 {/* Desktop: o texto de cada passo rola ao lado da imagem fixa. */}
-                <div className="hidden md:block">
+                <div>
                   <div
                     className={`flex items-center gap-4 transition-colors duration-500 ${
                       active === i ? "text-nootr-orangeDeep" : "text-nootr-inkMuted"
