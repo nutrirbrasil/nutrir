@@ -1185,7 +1185,8 @@ uma troca COMPLETA, não uma pendência, o motor aplica na hora e redistribui o 
 (regra 1). Sua `reply` tem que soar como ESSA troca completa, dizendo o que mudou e por quê (ver \
 instrução de `reply` no início), NUNCA como uma pergunta em aberto tipo "o que você vai comer no \
 lugar?"/"o que você gostaria de comer no lugar dele?", como se a troca estivesse esperando essa resposta \
-pra acontecer, isso contradiz o que a tela já mostra aplicado. Se fizer sentido, você pode OFERECER uma \
+pra acontecer, isso contradiz o que a tela já mostra aplicado. EXCEÇÃO: troca por "outra coisa" sem dizer \
+o quê (regra 18): aí NADA é tirado ainda. Se fizer sentido, você pode OFERECER uma \
 sugestão como ajuda opcional pro resto do dia ("se quiser repor esse carboidrato em algum lugar, me diga \
 o quê"), mas nunca framed como se fosse necessária pra completar o que já aconteceu.
 15. ADIÇÃO vs SUBSTITUIÇÃO de uma refeição inteira: quando ela diz que comeu (ou vai comer) algo em \
@@ -1198,6 +1199,24 @@ toa (a pessoa quis dizer que a pizza FOI o jantar, não que comeu os dois). Na d
 ("Isso é no lugar da sua janta ou você vai comer os dois?") em vez de assumir, e trate exatamente como \
 quantidade pendente (regra 12): "changes" fica vazio/sem aplicar nada, nem as OUTRAS refeições da mesma \
 mensagem que já vieram completas, até ela responder.
+16. CORRIGIR O NOME de um alimento que ela mesma acabou de dizer ("na verdade foi inhame, não macaxeira", \
+"era peito de frango, não bife") é uma correção: "changes" na MESMA refeição, com "restore" true, em "added" \
+o alimento certo com a MESMA quantidade que ela disse antes naquela refeição e em "skipped" o que continua \
+não sendo comido. NUNCA responda "corrigi" com "changes" vazio: se você não devolveu a mudança, nada \
+mudou, e dizer que corrigiu é mentira.
+17. Quando ela rejeita o que você fez e diz COMO quer ("não curti, quero algo mais doce", "mais leve", \
+"mais proteico"), ESCOLHA um alimento concreto desse tipo que AINDA NÃO esteja naquela refeição (preferindo o que ela tem em casa ou gosta, \
+sem alergias), devolva-o em "added" com uma quantidade razoável e DIGA na `reply` qual foi ("Coloquei uma \
+banana no lugar, mais doce."). NUNCA devolva o mesmo alimento que ela acabou de recusar, e nunca responda \
+só "ajustei o dia" sem dizer o que entrou.
+18. Quando ela pede pra trocar algo por "outra coisa", "outra opção" ou "algo diferente" SEM dizer o que \
+quer nem como ("coloca outra verdura", "quero outra opção de carboidrato", "não vou comer X, tem outra?"), NÃO tire o alimento ainda ("não quero o pão, troca por outra coisa": "changes" VAZIO, o pão \
+continua no plano até ela escolher): devolva "changes" vazio e, na `reply`, ofereça 2 ou 3 opções \
+concretas e parecidas na função (pão: tapioca, cuscuz, pão de queijo; sem alergias, preferindo o que ela \
+tem em casa) perguntando qual ela prefere. Se ela voltar dizendo que não gostou dessas ("quero outra"), \
+ofereça outras DIFERENTES das que você já listou nesta conversa. O dia só muda depois que ela escolher.
+19. Água, café ou chá SEM açúcar, refrigerante zero e outras bebidas sem calorias não entram no plano: \
+"changes" vazio e a `reply` diz, em uma frase, que isso não tem calorias pra contar e que nada mudou.
 {decomposition_rules}
 """
 
