@@ -1254,3 +1254,13 @@ def test_reply_drops_promises_about_what_is_already_done():
     assert _without_later_promises(reply) == "Retirei o patinho do seu jantar."
     assert _without_later_promises("Vou adicionar a taça de vinho.") == "Pronto, já ajustei o seu dia."
     assert _without_later_promises("Troquei o arroz. Já ajustei o dia.") == "Troquei o arroz. Já ajustei o dia."
+
+
+def test_swap_from_the_engine_list_is_flagged_as_outside_the_pantry():
+    from backend.app.routes.nootr import noo as noo_route
+
+    swap = {"meal": "Jantar", "food": "Patinho", "replaced_by": "Atum grelhado"}
+    result = {"topup_applied": [{"meal_name": "Jantar", "additions": ["Atum grelhado"], "outside_pantry": True}]}
+    assert noo_route._outside_swap(result, swap) is True
+    result["topup_applied"][0]["outside_pantry"] = False
+    assert noo_route._outside_swap(result, swap) is False

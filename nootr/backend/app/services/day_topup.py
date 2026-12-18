@@ -283,7 +283,6 @@ _ADDABLE_FOODS = (
     ("ovo de galinha cozido", 50, 150, "principal"),
     ("azeite de oliva", 2, 15, "principal"),
     ("banana prata", 40, 140, "leve"),
-    ("clara de ovo cozida", 30, 150, "leve"),
     ("iogurte natural desnatado", 80, 200, "leve"),
     ("pão francês", 50, 100, "leve"),
     ("queijo cottage", 30, 50, "leve"),
@@ -292,7 +291,31 @@ _ADDABLE_FOODS = (
     ("castanha de caju", 5, 30, "leve"),
     ("batata cozida", 40, 200, "principal"),
     ("feijão carioca cozido", 40, 150, "principal"),
+    # poucas calorias e quase nenhum macro: serve para os últimos quilocalorias
+    ("salada", 50, 250, "principal"),
+    # o que a pessoa costuma ter em casa: só entram se estiverem na despensa
+    # ou nos favoritos (ver `_OWN_ONLY`), nunca como sugestão do motor
+    ("tilápia grelhada", 40, 150, "principal"),
+    ("peito de peru", 20, 60, "leve"),
+    ("pão de forma", 25, 100, "leve"),
+    ("aveia em flocos", 10, 40, "leve"),
+    ("queijo minas frescal", 20, 60, "leve"),
+    ("macarrão cozido", 40, 150, "principal"),
+    ("batata doce cozida", 40, 200, "principal"),
+    ("maçã", 80, 200, "leve"),
+    ("mamão papaia", 80, 200, "leve"),
 )
+
+# Dos acima, os que só entram quando a pessoa os tem (despensa ou favoritos).
+_OWN_ONLY = frozenset({
+    "tilápia grelhada", "peito de peru", "pão de forma", "aveia em flocos", "queijo minas frescal",
+    "macarrão cozido", "batata doce cozida", "maçã", "mamão papaia",
+})
+
+# Com menos itens que isso na despensa e nos favoritos, a lista acima vale desde
+# o começo; com 10 ou mais, só entra o que a pessoa tem e a lista fica de
+# reserva, para quando isso não basta.
+PANTRY_ENOUGH_ITEMS = 10
 
 
 # Falta de calorias a partir da qual vale oferecer a ceia.
@@ -315,15 +338,15 @@ def try_day_topup(result: dict, user: CurrentUser, original_meals: list[dict] | 
     chamada se o dia ainda não fechou ou há refeição pobre em proteína, o que
     poupa uma chamada (e a espera) na maioria dos ajustes."""
     diet_engine.tighten_macros(result, original_meals, allow_removal=False)
-    _close_with_additions(result, user, original_meals)
+    _close_pantry_first(result, user, original_meals)
     settled = result["adjusted_meals"]
     _try_ai_topup(result, user, original_meals)
     diet_engine.tighten_macros(result, original_meals, allow_removal=False)
     # sem a IA ter mudado nada, repetir a mesma busca só gastaria tempo
     if result["adjusted_meals"] != settled:
-        _close_with_additions(result, user, original_meals)
+        _close_pantry_first(result, user, original_meals)
     # não deu para fechar: faz o máximo que dá em vez de deixar como está
-    _close_with_additions(result, user, original_meals, partial=True)
+    _close_pantry_first(result, user, original_meals, partial=True)
     _cap_added_cottage(result, original_meals)
     _one_more_egg(result, user, original_meals)
 
@@ -335,7 +358,6 @@ _STAND_INS = (
     ("iogurte natural desnatado", 200, "leve"),
     ("leite desnatado", 250, "leve"),
     ("queijo cottage", 50, "leve"),
-    ("clara de ovo cozida", 180, "leve"),
     ("peito de frango grelhado", 180, "principal"),
     ("ovo de galinha cozido", 150, "principal"),
 )
@@ -382,9 +404,50 @@ def stand_in(meal: dict, missing: dict, user: CurrentUser, said: str = "") -> di
     return min(found, key=lambda item: item[0])[1] if found else None
 
 
-def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict] | None = None) -> list[dict]:
+def outside_pantry_foods(result: dict) -> list[str]:
+    """Alimentos que o motor acrescentou e que NÃO são da despensa nem dos
+    favoritos da pessoa (vieram da lista do motor), como "Atum grelhado (Jantar)".
+    Só os que continuam no dia."""
+    present = {(m["name"], f["name"]) for m in result["adjusted_meals"] for f in m["foods"]}
+    return list(dict.fromkeys(
+        f"{name} ({t['meal_name']})"
+        for t in result.get("topup_applied") or [] if t.get("outside_pantry")
+        for name in t["additions"] if (t["meal_name"], name) in present
+    ))
+
+
+# Primeira palavra que não diz qual é o alimento (peito de frango x peito de peru):
+# nesses casos a segunda palavra também conta.
+_VAGUE_FIRST_WORDS = frozenset({"peito", "pao", "queijo", "leite", "iogurte", "carne", "suco", "molho"})
+
+
+def _food_key(name: str) -> str:
+    words = [w for w in food_matcher.normalize(name).split() if w not in ("de", "do", "da", "com", "sem")]
+    if not words:
+        return ""
+    return " ".join(words[:2]) if words[0] in _VAGUE_FIRST_WORDS and len(words) > 1 else words[0]
+
+
+def _is_closed(result: dict) -> bool:
+    return (
+        abs(result.get("remaining_calories") or 0) <= diet_engine.calorie_tolerance(result["targets"]["calories"])
+        and abs(result.get("remaining_protein_g") or 0) <= diet_engine.MACRO_TOLERANCE_G
+        and abs(result.get("remaining_fat_g") or 0) <= diet_engine.FAT_TOLERANCE_G
+    )
+
+
+def _own_foods_count(user: CurrentUser) -> int:
+    prefs = repository.get_preferences(user) or {}
+    return len({*(prefs.get("pantry") or []), *(prefs.get("likes") or [])})
+
+
+def _addition_options(
+    result: dict, user: CurrentUser, original_meals: list[dict] | None = None, scope: str = "all",
+) -> list[dict]:
     """Os alimentos que podem entrar, cada um já na refeição onde combina (a
-    do mesmo tipo com menos proteína hoje) e na porção mínima."""
+    do mesmo tipo com menos proteína hoje) e na porção mínima. `scope` "pantry":
+    só o que é dela (despensa, favoritos e o que já está na sua dieta). Cada
+    opção diz em `own` se é dela."""
     adjustable_ids = set(result.get("adjustable_meal_ids") or [])
     meals = [m for m in result["adjusted_meals"] if m["id"] in adjustable_ids]
     if not meals:
@@ -407,6 +470,11 @@ def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict
     def is_main(meal):
         return any(k in food_matcher.normalize(meal["name"]) for k in ("almoc", "jant"))
 
+    # O que já está na dieta da pessoa também é dela, mesmo fora da despensa.
+    diet_families = {
+        _food_key(f["name"]) for m in (original_meals or result["adjusted_meals"]) for f in m["foods"]
+    } - {""}
+
     planned = {m["id"]: {f["name"] for f in m["foods"]} for m in (original_meals or result["adjusted_meals"])}
     keep_whole = set(result.get("keep_whole_meal_ids") or [])
 
@@ -423,6 +491,9 @@ def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict
         match = food_matcher.find_food(query, preferred=preferred_ids, tie_resolver=tie_resolver)
         if match.source == "estimate" or not match.grams:
             continue
+        own = match.taco_id in preferred_ids or (query not in _OWN_ONLY and _food_key(match.name) in diet_families)
+        if (scope == "pantry" or query in _OWN_ONLY) and not own:
+            continue
         if food_matcher.matches_allergen(f"{match.name} {query}", blocked):
             continue
         if match.taco_id is not None and match.taco_id in disliked_ids:
@@ -431,8 +502,8 @@ def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict
             continue
         if _is_unwanted_egg_white(match.name, prefs, result.get("user_text") or ""):
             continue
-        # pão ou clara de ovo no jantar, ou atum no lanche, não: sem refeição do
-        # tipo certo ainda ajustável, o alimento não entra
+        # pão no jantar, ou atum no lanche, não: sem refeição do tipo certo
+        # ainda ajustável, o alimento não entra
         same_kind = [m for m in meals if is_main(m) == (kind == "principal")]
         if not same_kind:
             continue
@@ -475,7 +546,7 @@ def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict
             meal = min(free, key=lambda m: sum(f["protein_g"] for f in m["foods"]))
         scale = min_g / match.grams
         options.append((match.taco_id not in preferred_ids, {
-            "meal_id": meal["id"], "max_g": float(max_g), "meat": meat, "replaces": replaces,
+            "meal_id": meal["id"], "max_g": float(max_g), "meat": meat, "replaces": replaces, "own": own,
             "food": {
                 "name": match.name, "calories": match.calories * scale, "protein_g": match.protein_g * scale,
                 "carbs_g": match.carbs_g * scale, "fat_g": match.fat_g * scale,
@@ -488,6 +559,7 @@ def _addition_options(result: dict, user: CurrentUser, original_meals: list[dict
 
 def _close_with_additions(
     result: dict, user: CurrentUser, original_meals: list[dict] | None, partial: bool = False,
+    scope: str = "all", allow_drop: bool = True,
 ) -> None:
     """Se o dia ainda está fora da tolerância, fecha recalculando tudo, com
     alimento novo quando só quantidade não basta (ver diet_engine.close_day)."""
@@ -500,4 +572,33 @@ def _close_with_additions(
         and abs(result.get("remaining_fat_g") or 0) <= diet_engine.FAT_TOLERANCE_G
     ):
         return
-    diet_engine.close_day(result, original_meals, _addition_options(result, user, original_meals), partial=partial)
+    options = _addition_options(result, user, original_meals, scope)
+    if scope == "pantry" and not options:
+        return
+    diet_engine.close_day(result, original_meals, options, partial=partial, allow_drop=allow_drop)
+
+
+def _close_pantry_first(
+    result: dict, user: CurrentUser, original_meals: list[dict] | None, partial: bool = False,
+) -> None:
+    """Fecha o dia acrescentando primeiro o que a pessoa tem em casa. Com 10
+    itens ou mais na despensa e nos favoritos, a lista do motor só entra se isso
+    não bastar e tirar um alimento planejado fica por último; com menos, a lista
+    já vale desde o começo (a despensa continua na frente)."""
+    if _own_foods_count(user) < PANTRY_ENOUGH_ITEMS:
+        _close_with_additions(result, user, original_meals, partial=partial)
+        return
+    if partial:
+        # "o máximo possível" só vale com o que ela tem se isso FECHAR o dia;
+        # senão o caminho completo (que pode até tirar um alimento) faz melhor.
+        trial = copy.deepcopy(result)
+        _close_with_additions(trial, user, original_meals, partial=True, scope="pantry", allow_drop=False)
+        if _is_closed(trial):
+            result.clear()
+            result.update(trial)
+        else:
+            _close_with_additions(result, user, original_meals, partial=True)
+        return
+    _close_with_additions(result, user, original_meals, scope="pantry", allow_drop=False)
+    _close_with_additions(result, user, original_meals, scope="all", allow_drop=False)
+    _close_with_additions(result, user, original_meals)

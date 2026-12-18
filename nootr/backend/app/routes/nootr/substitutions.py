@@ -528,6 +528,7 @@ def _apply_substitution(body: SubstitutionRequest, user: CurrentUser):
         # O que o motor de fato mexeu (ver diet_engine.diff_meals), é sobre
         # isso que a explicação fala; sem isso ela só descreveria os totais.
         "alteracoes": _app_changes(result.get("changes") or [], day_plan, body, foods),
+        "acrescentados_fora_da_despensa": day_topup.outside_pantry_foods(result),
         "antes": result["macros_before"],
         "depois": result["macros_after"],
         "metas": result["targets"],

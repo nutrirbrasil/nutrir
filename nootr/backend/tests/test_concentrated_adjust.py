@@ -91,7 +91,7 @@ def test_closing_adds_a_food_and_rebalances_everything_together():
     additions[0]["max_g"] = 600.0
     assert diet_engine.close_day(result, None, additions) is True
     assert abs(result["remaining_calories"]) <= 10
-    assert result["topup_applied"] == [{"meal_name": "Jantar", "additions": ["Batata cozida"]}]
+    assert result["topup_applied"] == [{"meal_name": "Jantar", "additions": ["Batata cozida"], "outside_pantry": False}]
 
 
 def test_protein_over_the_meal_ceiling_goes_to_another_meal_instead_of_giving_up():
