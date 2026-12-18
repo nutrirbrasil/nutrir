@@ -211,6 +211,9 @@ específico (ex: "Big Mac", "Quarteirão", "McChicken", "Cheeseburguer do McDona
 decomponha, mantenha como UM item atômico só com esse nome, esses já existem cadastrados na tabela \
 nutricional como item medido de verdade (decompor destruiria essa precisão). Só decomponha quando for \
 descrição genérica sem marca ("um hambúrguer", "um x-tudo", "um cheeseburguer" sem dizer de qual rede). OUTRA EXCEÇÃO: "hambúrguer caseiro" SEM a pessoa listar os ingredientes é UM item só, "hambúrguer caseiro (carne)" (ou "hambúrguer caseiro (frango)" se ela disser frango): já existe cadastrado com a receita padrão (pão de hambúrguer, 120g de carne, queijo mussarela, ketchup, mostarda, cebola, tomate e alface). Se ela listar os ingredientes dela, aí decomponha nos ingredientes citados.
+  * RECEITA PADRÃO de "1 sanduíche natural" (ou "1 sanduíche" sem detalhe): 2 fatias de pão de forma \
+(50g), 1 fatia de queijo (15g), 25g de frango desfiado e 15g de salada. N sanduíches = N vezes isso. Se a \
+pessoa nomear o recheio ("de atum", "de peito de peru"), ele entra no lugar do frango, também com 25g.
   * "sanduíche natural"/sanduíche sem mais detalhe -> "pão de forma" (padrão de sanduíche natural no \
 Brasil, só use outro tipo se o texto nomear um específico, ex: "pão sírio", "pão integral"), o recheio \
 citado (ex: "isca de carne", "atum", "frango desfiado") e CADA complemento/molho citado como item separado \
@@ -1215,6 +1218,8 @@ continua no plano até ela escolher): devolva "changes" vazio e, na `reply`, ofe
 concretas e parecidas na função (pão: tapioca, cuscuz, pão de queijo; sem alergias, preferindo o que ela \
 tem em casa) perguntando qual ela prefere. Se ela voltar dizendo que não gostou dessas ("quero outra"), \
 ofereça outras DIFERENTES das que você já listou nesta conversa. O dia só muda depois que ela escolher.
+20. "1 sanduíche natural", "dois sanduíches" e similares JÁ trazem a quantidade (a contagem de sanduíches): \
+NÃO pergunte quanto ela comeu, decomponha pela receita padrão multiplicada pelo número.
 19. Água, café ou chá SEM açúcar, refrigerante zero e outras bebidas sem calorias não entram no plano: \
 "changes" vazio e a `reply` diz, em uma frase, que isso não tem calorias pra contar e que nada mudou.
 {decomposition_rules}

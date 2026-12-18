@@ -342,7 +342,7 @@ def test_allergy_exception_recognizes_nickname_the_ai_normalized_away(client, mo
         "changes": [{"meal": "Café da manhã", "skipped": [], "added": [{"name": "pão francês", "quantity": "1 unidade"}]}],
         "already_eaten": [],
     })
-    resp = client.post("/nootr/noo", json={"text": "comi um pão cacetinho no café"})
+    resp = client.post("/nootr/noo", json={"text": "comi um pão cacetinho no café, além do que já estava"})
     assert resp.status_code == 200
     body = resp.json()
     cafe = next(m for m in body["day"]["meals"] if m["id"] == "m1")
@@ -1311,7 +1311,7 @@ def test_a_suggestion_the_meal_already_has_changes_nothing_and_says_so(client, d
         "added": [{"name": name, "quantity": "1 porção", "grams": 100}],
     }])
     before = [dict(f) for f in meal["foods"]]
-    reply = client.post("/nootr/noo", json={"text": "quero algo diferente no jantar"}).json()["reply"]
+    reply = client.post("/nootr/noo", json={"text": "quero algo diferente além do jantar"}).json()["reply"]
     assert "já está no seu" in reply and "não mudei nada" in reply
     assert [f["grams"] for f in day_plan["meals"][2]["foods"]] == [f["grams"] for f in before]
 
@@ -1326,3 +1326,13 @@ def test_asking_for_other_options_does_not_remove_the_food_yet(client, day_plan,
     reply = client.post("/nootr/noo", json={"text": "não vou comer isso, coloca outra verdura"}).json()["reply"]
     assert [f["name"] for f in day_plan["meals"][2]["foods"]] == before
     assert reply.startswith("Você prefere abobrinha ou cenoura?") and "Ainda não mudei nada" in reply
+
+
+def test_a_quantity_question_is_dropped_once_the_engine_already_applied_the_change(client, day_plan, monkeypatch):
+    meal = day_plan["meals"][1]
+    name = meal["foods"][0]["name"]
+    _say(monkeypatch, f"Sem problemas, vou tirar {name} do seu almoço. Você prefere ovo ou atum, e qual a quantidade?", [{
+        "meal": meal["name"], "time": "", "skipped": [name], "restore": False, "added": [],
+    }])
+    reply = client.post("/nootr/noo", json={"text": "estou sem isso, tenho só ovo e atum"}).json()["reply"]
+    assert "quantidade" not in reply and "vou tirar" not in reply
