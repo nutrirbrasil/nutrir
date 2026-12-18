@@ -5,6 +5,7 @@ import Image from "next/image";
 import { FullBleed } from "./FullBleed";
 import { CtaLink } from "./CtaLink";
 import { GoogleButton } from "./GoogleButton";
+import { NumbersTexture } from "./NumbersTexture";
 import { prefersReducedMotion } from "./useInView";
 
 const PHRASES = [
@@ -63,57 +64,12 @@ function useTyping(phrases: string[]) {
   return text;
 }
 
-// Colunas de números (kcal, macros, deltas) que sobem devagar atrás do herói.
-// Determinístico (sem Math.random) pra o HTML do servidor e do cliente baterem.
-function columnValues(seed: number): string[] {
-  const out: string[] = [];
-  let x = seed;
-  for (let i = 0; i < 28; i++) {
-    x = (x * 1103515245 + 12345) & 0x7fffffff;
-    const kind = x % 5;
-    const n = (x >> 8) % 900;
-    if (kind === 0) out.push(`${1400 + n} kcal`);
-    else if (kind === 1) out.push(`P ${20 + (n % 60)}g`);
-    else if (kind === 2) out.push(`+${40 + (n % 220)}`);
-    else if (kind === 3) out.push(`−${40 + (n % 220)}`);
-    else out.push(`C ${10 + (n % 90)}g`);
-  }
-  return out;
-}
-
-const COLUMNS = [11, 23, 37, 51, 67, 83].map(columnValues);
-
-function Texture() {
-  return (
-    <div
-      aria-hidden
-      className="pointer-events-none absolute inset-0 flex justify-between gap-6 overflow-hidden px-4 opacity-[0.2]"
-      style={{
-        WebkitMaskImage: "radial-gradient(ellipse 70% 60% at 50% 45%, transparent 28%, #000 90%)",
-        maskImage: "radial-gradient(ellipse 70% 60% at 50% 45%, transparent 28%, #000 90%)",
-      }}
-    >
-      {COLUMNS.map((col, i) => (
-        <div key={i} className={`${i % 2 ? "hidden sm:block" : ""} w-24 overflow-hidden`}>
-          <div className="home-drift flex flex-col gap-5" style={{ animationDuration: `${70 + i * 14}s` }}>
-            {[...col, ...col].map((v, j) => (
-              <span key={j} className="num whitespace-nowrap text-xs text-nootr-white">
-                {v}
-              </span>
-            ))}
-          </div>
-        </div>
-      ))}
-    </div>
-  );
-}
-
 export function Hero() {
   const typed = useTyping(PHRASES);
 
   return (
     <FullBleed className="-mt-10 overflow-hidden border-b border-nootr-line bg-nootr-black">
-      <Texture />
+      <NumbersTexture mask="radial-gradient(ellipse 70% 60% at 50% 45%, transparent 28%, #000 90%)" />
       <div className="relative mx-auto flex min-h-[calc(100svh-4rem)] max-w-5xl flex-col items-center justify-center px-5 pb-16 pt-20 text-center">
         <p className="lp-hero-in num inline-flex items-center gap-2 rounded-full border border-nootr-line bg-nootr-coal/70 px-3.5 py-1.5 text-[10px] uppercase tracking-caps text-nootr-orangeSoft backdrop-blur">
           <Image src="/logo-fogo.png" alt="" width={116} height={160} className="h-3.5 w-auto shrink-0" />
