@@ -202,6 +202,69 @@ def test_closing_never_puts_two_meats_in_a_meal(no_prefs, d_prot, d_fat):
         assert len(_meat_names(meal)) <= 1, meal
 
 
+def _with_pantry(monkeypatch, pantry):
+    monkeypatch.setattr(
+        repository, "get_preferences",
+        lambda user: {"pantry": pantry, "likes": [], "allergies": [], "dislikes": []},
+    )
+    monkeypatch.setattr(repository, "get_profile", lambda user: {})
+
+
+def _option_names(scope, original=None):
+    result = _result(_meals())
+    options = day_topup._addition_options(result, user=None, original_meals=original or _meals(), scope=scope)
+    return {o["food"]["name"].lower(): o["own"] for o in options}
+
+
+def test_pantry_scope_offers_only_what_the_person_has(monkeypatch):
+    _with_pantry(monkeypatch, ["atum", "arroz", "ovo"])
+    own = _option_names("pantry")
+    assert any("atum" in n for n in own) and all(own.values())
+
+
+def test_the_engine_list_is_the_fallback_and_flags_what_is_not_theirs(monkeypatch):
+    _with_pantry(monkeypatch, ["arroz", "ovo", "banana"])
+    assert not any("atum" in n for n in _option_names("pantry"))
+    everything = _option_names("all")
+    atum = next(v for n, v in everything.items() if "atum" in n)
+    assert atum is False  # entra como reserva, e o aviso diz que não é da despensa
+
+
+def test_common_foods_only_enter_when_the_person_has_them(monkeypatch):
+    _with_pantry(monkeypatch, ["arroz"])
+    assert not any("til" in n for n in _option_names("all"))
+    _with_pantry(monkeypatch, ["tilápia grelhada"])
+    assert any("til" in n for n in _option_names("all"))
+
+
+def test_no_egg_white_and_salad_is_an_option(monkeypatch):
+    _with_pantry(monkeypatch, [])
+    names = _option_names("all")
+    assert not any("clara" in n for n in names)
+    assert any(n.startswith("salada") for n in names)
+
+
+def test_what_is_already_in_the_diet_counts_as_theirs(monkeypatch):
+    _with_pantry(monkeypatch, [])
+    own = _option_names("all")
+    # a dieta de teste já tem ovo e castanha: não são "de fora", mesmo sem despensa
+    assert own["ovo de galinha"] is True and own["castanha de caju"] is True
+    assert own["atum grelhado"] is False
+    assert day_topup._food_key("Peito de peru defumado") != day_topup._food_key("Peito de Frango grelhado")
+
+
+def test_outside_pantry_foods_lists_only_what_stayed_in_the_day():
+    result = {
+        "adjusted_meals": [{"name": "Jantar", "foods": [{"name": "Atum grelhado"}, {"name": "Arroz"}]}],
+        "topup_applied": [
+            {"meal_name": "Jantar", "additions": ["Atum grelhado"], "outside_pantry": True},
+            {"meal_name": "Jantar", "additions": ["Arroz"], "outside_pantry": False},
+            {"meal_name": "Jantar", "additions": ["Banana"], "outside_pantry": True},
+        ],
+    }
+    assert day_topup.outside_pantry_foods(result) == ["Atum grelhado (Jantar)"]
+
+
 @pytest.mark.parametrize("pantry,said,expected", [
     ([], "estou sem whey", True), (["clara de ovo"], "", False), ([], "tem clara aqui", False),
 ])

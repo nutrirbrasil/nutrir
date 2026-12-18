@@ -1427,7 +1427,7 @@ def _breaks_main_meal(meal: dict, food: dict) -> bool:
 
 def close_day(
     result: dict, original_meals: list[dict] | None = None, additions: list[dict] | None = None,
-    partial: bool = False,
+    partial: bool = False, allow_drop: bool = True,
 ) -> bool:
     """
     Último passo para o dia fechar na folga: recalcula todas as porções
@@ -1443,6 +1443,8 @@ def close_day(
     `partial`: quando fechar de vez é impossível, aplica o máximo que dá (a
     combinação que mais aproxima o dia das metas, com no máximo dois alimentos
     novos) em vez de deixar o dia como está.
+    `allow_drop`: False proíbe tirar um alimento planejado (quem chama tenta
+    antes com outros candidatos e só no fim libera).
     Muda `result` in-place e devolve True se fechou.
     """
     adjustable = set(result.get("adjustable_meal_ids") or [])
@@ -1478,7 +1480,7 @@ def close_day(
         for mid, meal in start.items() if mid not in keep_whole and len(meal["foods"]) > 1
         for f in meal["foods"]
         if f["name"] in planned.get(mid, set()) and not _is_low_density(f) and not _breaks_main_meal(meal, f)
-    ]
+    ] if allow_drop else []
 
     def possible(drop):
         """Conta única com TUDO (todos os alimentos e acréscimos, de zero ao
@@ -1600,7 +1602,13 @@ def close_day(
             result["removed_for_macros"] = [*(result.get("removed_for_macros") or []), *traded]
         result["topup_applied"] = [
             *(result.get("topup_applied") or []),
-            *({"meal_name": names[a["meal_id"]], "additions": [a["food"]["name"]]} for a in added),
+            *(
+                {
+                    "meal_name": names[a["meal_id"]], "additions": [a["food"]["name"]],
+                    "outside_pantry": not a.get("own", True),
+                }
+                for a in added
+            ),
         ]
     return closed
 

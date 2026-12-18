@@ -584,6 +584,9 @@ reduzi o arroz do jantar pra não estourar o carboidrato do dia."
 Regras:
 - Descreva as mudanças da lista "alteracoes" abaixo, que é o que de fato foi feito. NUNCA invente \
 uma mudança que não está lá.
+- Use o verbo do "kind" de cada mudança: "added" é acrescentei, "removed" é tirei, "increased" é aumentei, "decreased" é reduzi. Um alimento "increased" já estava no prato: nunca diga que o adicionou.
+- Se "acrescentados_fora_da_despensa" tiver itens, avise em meia frase que esses alimentos NÃO são da \
+despensa dela e entraram só para fechar as metas do dia, e que ela pode trocar se não tiver ou não quiser.
 - "refeicao_da_pessoa" é a refeição em que ela fez a mudança: nunca cite outra no lugar dela.
 - "comeu", "estava_em_falta" e "vai_usar_no_lugar" são o que a PESSOA fez: são o motivo dos ajustes, \
 não mudanças suas. Nunca diga que você removeu, trocou ou adicionou o que está ali.

@@ -413,6 +413,14 @@ def _ceia_turn(answer: bool, text: str, day_plan: dict, targets: dict, user: Cur
     return {"reply": reply, "day": day_view, "targets": targets, "remaining": max(limit - used, 0), "limit": limit}
 
 
+def _outside_swap(result: dict, swap: dict) -> bool:
+    """A carne que entrou numa troca do motor veio da lista dele, e não da despensa?"""
+    return any(
+        t["meal_name"] == swap["meal"] and swap["replaced_by"] in t["additions"] and t.get("outside_pantry")
+        for t in result.get("topup_applied") or []
+    )
+
+
 def _day_gap_note(result: dict) -> str | None:
     """Frase honesta com o que o dia ainda deve/passa da meta depois do ajuste,
     ou None se fechou dentro da tolerância (calorias: diet_engine.calorie_tolerance;
@@ -956,6 +964,13 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
         ))
         if added:
             reply += f"\n\nPra fechar o dia, acrescentei: {'; '.join(added)}."
+        outside = [x for x in day_topup.outside_pantry_foods(result) if x in added]
+        outside += [f"{r['replaced_by']} ({r['meal']})" for r in traded if _outside_swap(result, r)]
+        if outside:
+            reply += (
+                f"\n\nFora da sua despensa: {'; '.join(dict.fromkeys(outside))}. Entrou só para fechar as metas "
+                f"do dia. Se você não tiver ou não quiser, me diga que eu ajusto de outro jeito."
+            )
         if removed:
             items = "; ".join(f"{r['food']} ({r['meal']})" for r in removed)
             reply += (
