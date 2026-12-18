@@ -1264,3 +1264,65 @@ def test_swap_from_the_engine_list_is_flagged_as_outside_the_pantry():
     assert noo_route._outside_swap(result, swap) is True
     result["topup_applied"][0]["outside_pantry"] = False
     assert noo_route._outside_swap(result, swap) is False
+
+
+def _say(monkeypatch, reply, changes=None):
+    monkeypatch.setattr(
+        ai, "noo_chat", lambda *a, **k: {"reply": reply, "changes": changes or [], "already_eaten": []},
+    )
+
+
+def test_a_question_is_not_dressed_up_as_a_change_already_made(client, day_plan, monkeypatch):
+    _say(monkeypatch, "Combinado, troquei o seu jantar por uma tapioca com frango. Quantas unidades de tapioca?")
+    before = [m["foods"] for m in day_plan["meals"]]
+    reply = client.post("/nootr/noo", json={"text": "não quero acarajé, muda por tapioca com frango"}).json()["reply"]
+    assert "troquei" not in reply
+    assert reply.startswith("Quantas unidades de tapioca?")
+    assert "Ainda não mudei nada" in reply
+    assert [m["foods"] for m in day_plan["meals"]] == before
+
+
+def test_a_claimed_correction_with_no_change_says_nothing_changed(client, monkeypatch):
+    _say(monkeypatch, "Sem problemas, corrigi para inhame no seu almoço e o restante do dia já está ajustado.")
+    reply = client.post("/nootr/noo", json={"text": "na verdade foi inhame, não macaxeira"}).json()["reply"]
+    assert "corrigi" not in reply
+    assert "Não mudei nada" in reply
+
+
+def test_a_plain_answer_without_claims_is_left_alone(client, monkeypatch):
+    _say(monkeypatch, "O ovo tem cerca de 70 kcal.")
+    assert client.post("/nootr/noo", json={"text": "quantas kcal tem um ovo?"}).json()["reply"] == "O ovo tem cerca de 70 kcal."
+
+
+def test_the_new_prompt_rules_are_in_the_noo_system_prompt():
+    from backend.app.services.ai import gemini
+
+    prompt = gemini._NOO_SYSTEM
+    assert "NUNCA responda \"corrigi\" com \"changes\" vazio" in prompt
+    assert "NUNCA devolva o mesmo alimento que ela acabou de recusar" in prompt
+    assert "2 ou 3 opções" in prompt
+
+
+def test_a_suggestion_the_meal_already_has_changes_nothing_and_says_so(client, day_plan, monkeypatch):
+    meal = day_plan["meals"][2]
+    name = meal["foods"][0]["name"]
+    _say(monkeypatch, f"Entendi, vou colocar {name} no lugar.", [{
+        "meal": meal["name"], "time": "", "skipped": [], "restore": False,
+        "added": [{"name": name, "quantity": "1 porção", "grams": 100}],
+    }])
+    before = [dict(f) for f in meal["foods"]]
+    reply = client.post("/nootr/noo", json={"text": "quero algo diferente no jantar"}).json()["reply"]
+    assert "já está no seu" in reply and "não mudei nada" in reply
+    assert [f["grams"] for f in day_plan["meals"][2]["foods"]] == [f["grams"] for f in before]
+
+
+def test_asking_for_other_options_does_not_remove_the_food_yet(client, day_plan, monkeypatch):
+    meal = day_plan["meals"][2]
+    name = meal["foods"][0]["name"]
+    _say(monkeypatch, f"Sem problemas, tirei {name} do seu jantar. Você prefere abobrinha ou cenoura?", [{
+        "meal": meal["name"], "time": "", "skipped": [name], "restore": False, "added": [],
+    }])
+    before = [f["name"] for f in meal["foods"]]
+    reply = client.post("/nootr/noo", json={"text": "não vou comer isso, coloca outra verdura"}).json()["reply"]
+    assert [f["name"] for f in day_plan["meals"][2]["foods"]] == before
+    assert reply.startswith("Você prefere abobrinha ou cenoura?") and "Ainda não mudei nada" in reply

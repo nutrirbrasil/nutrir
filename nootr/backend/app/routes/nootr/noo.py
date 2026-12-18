@@ -43,6 +43,7 @@ _MAX_AUDIO_BYTES = 4 * 1024 * 1024
 # pizza substituiu o jantar" e "comi a pizza além do jantar inteiro", e só a
 # segunda leitura é uma pura adição.
 _AMBIGUOUS_ADDITION_RATIO = 0.7
+_MIN_MEAL_KCAL_TO_ASK = 60.0
 
 # Frases que já desambiguam sozinhas, sem precisar perguntar (ver
 # _disambiguates_addition_vs_replacement). Comparadas contra o texto
@@ -279,7 +280,25 @@ def _without_later_promises(reply: str) -> str:
 # Frases em que a IA diz que JÁ mexeu no dia (texto sem acento).
 _CLAIMS_DONE = re.compile(
     r"\b(troquei|retirei|tirei|removi|adicionei|inclui|registrei|ajustei|reajustei|reduzi|aumentei|"
-    r"substitui|recalculei|anotei|criei)\b"
+    r"substitui|recalculei|anotei|criei|corrigi|desfiz|restaurei|atualizei|coloquei)\b"
+)
+
+def _unapplied_reply(reply: str) -> str:
+    """Nada foi aplicado no dia, mas a IA narrou no passado ("troquei", "corrigi").
+    Fica só o que ela PERGUNTOU; sem pergunta, a resposta honesta é que nada mudou."""
+    sentences = re.split(r"(?<=[.!?])\s+", reply.strip())
+    questions = [s for s in sentences if s.rstrip().endswith("?")]
+    if questions:
+        return " ".join(questions) + " Ainda não mudei nada no seu dia."
+    return "Não mudei nada no seu dia com isso. Se foi algo com calorias, me diz o que e quanto que eu ajusto."
+
+
+# "coloca outra verdura", "quero outra opção", "tem outra?": pediu OPÇÕES, não
+# disse o que quer no lugar (texto sem acento).
+_WANTS_OTHER = re.compile(
+    r"(?<![a-z])(troc|mud|colo|poe|bota|quer|quis|tem|suger|prefir)[a-z]*( [a-z]+){0,3} "
+    r"(outra|outro|outras|outros) (opcao|opcoes|coisa|verdura|legume|fruta|carboidrato|proteina|"
+    r"alimento|bebida|lanche|sabor)|algo diferente|tem outra(?![a-z])"
 )
 
 _ONLY_WORD = re.compile(r"(?<![a-z])(apenas|so|somente)(?![a-z])")
@@ -649,12 +668,13 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     )
     user_texts = [m["text"] for m in history if m["role"] == "user"]
     only_scope = text_norm
-    if len(text_norm.split()) <= 4 and len(user_texts) > 1:
+    if (len(text_norm.split()) <= 4 or text_norm.startswith(("na verdade", "errei", "era "))) and len(user_texts) > 1:
         only_scope = f"{food_matcher.normalize(user_texts[-2])} {text_norm}"
     changes: list[dict] = []
     unresolved_foods: list[str] = []
     unresolved_meal_names: list[str] = []
     unmatched_skipped: list[tuple[str, list[str]]] = []  # (refeição, nomes que não casaram com nada)
+    already_there: list[tuple[str, str]] = []  # (refeição, alimento) sugerido que já estava nela
     blocked_allergen_foods: list[str] = []
     eaten_allergen_foods: list[str] = []  # citados por ela, registrados com aviso
     # Rede de segurança determinística pra regra 12 do prompt: se QUALQUER
@@ -694,8 +714,8 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             if meal is None or not meal["foods"]:
                 continue
             meal_calories = sum(f["calories"] for f in meal["foods"])
-            if meal_calories <= 0:
-                continue
+            if meal_calories < _MIN_MEAL_KCAL_TO_ASK:
+                continue  # refeição quase vazia (ex: só café preto): não há o que dobrar
             matches = [food_matcher.find_food(f"{a['quantity']} {a['name']}".strip()) for a in change["added"]]
             # Alimento que a busca determinística não reconhece ("estimate",
             # ver food_matcher.find_food) não tem um número de calorias em
@@ -716,7 +736,10 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
                     "food_names": [a["name"] for a in change["added"]],
                 }
                 break
-    is_pending = has_pending_quantity or ambiguous_addition is not None
+    # Pediu "outra opção" sem dizer qual: o alimento só sai quando ela escolher
+    # (regra 18 do prompt; a IA às vezes tira na hora mesmo assim).
+    wants_options = bool(_WANTS_OTHER.search(only_scope)) and not any(c["added"] for c in answer["changes"])
+    is_pending = has_pending_quantity or ambiguous_addition is not None or wants_options
     for change in [] if is_pending else answer["changes"]:
         meal = find_meal(change["meal"]) or _dessert_meal(change["meal"], only_scope, day_plan["meals"])
         newly_created_meal = meal is None
@@ -744,7 +767,7 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             # O que ela quer tirar pode ser justamente o que entrou depois e
             # já some ao voltar pra refeição original.
             _, not_found = _match_skipped(meal["foods"], not_found)
-        if not_found:
+        if not_found and not restore:
             unmatched_skipped.append((meal["name"], not_found))
         # Corrigir a quantidade ("foram só 2 colheres") sem a IA repetir o que
         # saiu: o que a pessoa já tinha trocado nesta refeição continua fora,
@@ -784,6 +807,14 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
             if newly_created_meal:
                 day_plan["meals"].remove(meal)
             unresolved_meal_names.append(meal["name"])
+            continue
+        # Pediu uma sugestão e a IA devolveu um alimento que a refeição já tem:
+        # não muda nada, e a resposta não pode fingir que sim.
+        if (
+            new_foods and not restore and not change["skipped"] and _ASKS_SUGGESTION.search(only_scope)
+            and all(nf["name"] in {f["name"] for f in meal["foods"]} for nf in new_foods)
+        ):
+            already_there.append((meal["name"], new_foods[0]["name"]))
             continue
         # "Apenas café com 120ml de leite" quer dizer 120ml NO TOTAL, mas o
         # motor soma itens de mesmo nome: com o leite de 200ml planejado e a
@@ -868,6 +899,16 @@ def _run_turn(text: str, user: CurrentUser, audio: str | None = None) -> dict:
     # explícito que essa parte específica NÃO aconteceu ainda, pra não soar
     # como um lembrete secundário enquanto o resto já mudou.
     reply = answer["reply"] if result is None else _without_later_promises(answer["reply"])
+    # Dia intacto e a IA narrando como se tivesse mexido: a tela contradiria o
+    # texto. (Com quantidade pendente o aviso próprio logo abaixo já cuida.)
+    if result is None and not has_pending_quantity and _CLAIMS_DONE.search(food_matcher.normalize(reply)):
+        reply = _unapplied_reply(reply)
+    if already_there and not changes:
+        meal_name, food_name = already_there[0]
+        reply = (
+            f"{food_name} já está no seu {meal_name.lower()}, então não mudei nada. "
+            f"Me diz outro alimento que você prefere (uma fruta, algo doce da sua despensa) que eu ajusto."
+        )
     # Com quantidade pendente NADA é aplicado, mas a IA às vezes responde
     # "retirei o pão... quanto de hambúrguer?". A tela contradiria o texto.
     if has_pending_quantity and _CLAIMS_DONE.search(food_matcher.normalize(reply)):
